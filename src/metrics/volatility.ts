@@ -9,6 +9,25 @@ export interface VolatilitySnapshot {
   stdev: number | null;
   /** Number of mid changes sampled (intervals with a two-sided book at both ends). */
   samples: number;
+  /** Excess kurtosis of the same changes: fat tails are positive. Null with fewer than 4 or no variance. */
+  excessKurtosis: number | null;
+}
+
+/** m4 / m2² - 3, central moments divided by n. See docs/DESIGN.md, "Metrics and experiments" (phase 5 conventions). */
+export function excessKurtosis(xs: readonly number[]): number | null {
+  const n = xs.length;
+  if (n < 4) return null;
+  const mean = xs.reduce((a, b) => a + b, 0) / n;
+  let m2 = 0;
+  let m4 = 0;
+  for (const x of xs) {
+    const d2 = (x - mean) ** 2;
+    m2 += d2;
+    m4 += d2 * d2;
+  }
+  m2 /= n;
+  m4 /= n;
+  return m2 > 0 ? m4 / (m2 * m2) - 3 : null;
 }
 
 export class RealisedVolatility implements Collector<VolatilitySnapshot> {
@@ -19,6 +38,7 @@ export class RealisedVolatility implements Collector<VolatilitySnapshot> {
   private n = 0;
   private mean = 0;
   private m2 = 0;
+  private readonly changes: number[] = [];
 
   constructor(private readonly interval = 1) {
     this.nextSample = interval;
@@ -36,6 +56,7 @@ export class RealisedVolatility implements Collector<VolatilitySnapshot> {
   private sample(mid: number | null): void {
     if (mid !== null && this.prevSampleMid !== null) {
       const x = mid - this.prevSampleMid;
+      this.changes.push(x);
       this.n++;
       const d = x - this.mean;
       this.mean += d / this.n;
@@ -45,6 +66,10 @@ export class RealisedVolatility implements Collector<VolatilitySnapshot> {
   }
 
   snapshot(): VolatilitySnapshot {
-    return { stdev: this.n >= 2 ? Math.sqrt(this.m2 / (this.n - 1)) : null, samples: this.n };
+    return {
+      stdev: this.n >= 2 ? Math.sqrt(this.m2 / (this.n - 1)) : null,
+      samples: this.n,
+      excessKurtosis: excessKurtosis(this.changes),
+    };
   }
 }
