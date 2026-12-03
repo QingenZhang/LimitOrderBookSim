@@ -2,6 +2,7 @@
 // (phase 3 conventions). The engine fills a whole message in one call, so the UI steps through
 // this view instead, which lets a market order be watched taking one level fill per step.
 import type { AgentId, BookView, OrderId, PriceLevel, Side } from '../engine/types';
+import { Ledger } from './ledger';
 import type { LogEntry } from './simulation';
 
 /** The order whose events are being replayed: an accepted limit order or a market order. */
@@ -49,7 +50,9 @@ interface ViewOrder {
 export class LogBook implements BookView {
   private readonly orders = new Map<OrderId, ViewOrder>();
   private readonly qty: Record<Side, Map<number, number>> = { buy: new Map(), sell: new Map() };
-  private readonly accounts = new Map<AgentId, ViewAccount>();
+  private readonly ledger = new Ledger();
+  /** Order counts per agent; an entry for every agent seen in the log. */
+  private readonly counts = new Map<AgentId, { orders: number; open: number }>();
   private readonly touched = new Set<string>();
   private readonly tape: TapeTrade[] = [];
   private pos = 0;
@@ -124,14 +127,15 @@ export class LogBook implements BookView {
     return out;
   }
 
+  /** Cash and inventory as of the cursor, with order counts. */
   account(agent: AgentId): ViewAccount {
-    const a = this.accounts.get(agent);
-    return a ? { ...a } : { cash: 0, inventory: 0, orders: 0, open: 0 };
+    const c = this.counts.get(agent);
+    return { ...this.ledger.account(agent), orders: c?.orders ?? 0, open: c?.open ?? 0 };
   }
 
   /** Agents seen in the log so far, ascending. */
   agents(): AgentId[] {
-    return [...this.accounts.keys()].sort((a, b) => a - b);
+    return [...this.counts.keys()].sort((a, b) => a - b);
   }
 
   get lastTradePrice(): number | null {
@@ -165,6 +169,7 @@ export class LogBook implements BookView {
 
   private apply({ time, event: e }: LogEntry): void {
     this.time = time;
+    this.ledger.apply(e);
     const current = this.current;
 
     switch (e.kind) {
@@ -202,10 +207,8 @@ export class LogBook implements BookView {
         }
         if (inc.filled === 0 || this.lastPrice !== e.price) inc.levels++;
         inc.filled += e.qty;
-        const makerSide: Side = e.aggressor === 'buy' ? 'sell' : 'buy';
         this.reduce(e.makerOrderId, e.qty);
-        this.settle(e.takerAgent, e.aggressor === 'buy' ? e.qty : -e.qty, e.price);
-        this.settle(e.makerAgent, makerSide === 'buy' ? e.qty : -e.qty, e.price);
+        this.acct(e.makerAgent); // list the maker even if its accepted event was never seen
         this.lastPrice = e.price;
         this.tape.push({
           time,
@@ -281,16 +284,10 @@ export class LogBook implements BookView {
     this.touched.add(`${side}:${price}`);
   }
 
-  private settle(agent: AgentId, signedQty: number, price: number): void {
-    const a = this.acct(agent);
-    a.inventory += signedQty;
-    a.cash -= signedQty * price;
-  }
-
-  private acct(agent: AgentId): ViewAccount {
-    let a = this.accounts.get(agent);
-    if (!a) this.accounts.set(agent, (a = { cash: 0, inventory: 0, orders: 0, open: 0 }));
-    return a;
+  private acct(agent: AgentId): { orders: number; open: number } {
+    let c = this.counts.get(agent);
+    if (!c) this.counts.set(agent, (c = { orders: 0, open: 0 }));
+    return c;
   }
 }
 

@@ -2,6 +2,7 @@
 // The render loop reads state once per animation frame; when playing it advances the
 // simulation by `speed` log entries first. The UI never changes what the simulation does.
 import type { AgentId } from './engine/types';
+import { markToMid } from './sim/ledger';
 import { ChartPanel } from './ui/chart';
 import { describeEvent, describeIncoming, fmtInt, fmtTime, type AgentNames } from './ui/format';
 import { LadderPanel } from './ui/ladder';
@@ -135,7 +136,7 @@ function renderAgents(): void {
   const html = ['<tr><th class="l">agent</th><th>inventory</th><th>cash</th><th>PnL (mid)</th><th>orders</th><th>resting</th></tr>'];
   for (const id of [...ids].sort((a, b) => a - b)) {
     const a = v.account(id);
-    const pnl = mid === null ? '-' : fmtInt(a.cash + a.inventory * mid);
+    const pnl = mid === null ? '-' : fmtInt(markToMid(a, mid));
     html.push(
       `<tr><td class="l">${names(id)}</td><td>${fmtInt(a.inventory)}</td><td>${fmtInt(a.cash)}</td><td>${pnl}</td>` +
         `<td>${fmtInt(a.orders)}</td><td>${fmtInt(a.open)}</td></tr>`,
