@@ -53,4 +53,20 @@ describe('seeded rng', () => {
     expect(deriveSeed(42, 1)).not.toBe(deriveSeed(43, 1));
     expect(deriveSeed(42, 0, 1)).not.toBe(deriveSeed(42, 1, 0));
   });
+
+  it('normal draws have mean about 0 and standard deviation about 1', () => {
+    const rng = createRng(11);
+    const n = 50_000;
+    let sum = 0;
+    let sq = 0;
+    for (let i = 0; i < n; i++) {
+      const v = rng.normal();
+      expect(Number.isFinite(v)).toBe(true);
+      sum += v;
+      sq += v * v;
+    }
+    const mean = sum / n;
+    expect(mean).toBeCloseTo(0, 1);
+    expect(Math.sqrt(sq / n - mean * mean)).toBeCloseTo(1, 1);
+  });
 });

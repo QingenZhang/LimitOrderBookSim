@@ -233,7 +233,7 @@ Add them in that order, one at a time, and check each one's effect on the market
 
 - **Log entries.** `LogEntry.event` is an `EngineEvent` or a simulation event: `{ kind: 'param'; agent; name; value }` for a parameter change, and `{ kind: 'fundamental'; value }` for a step of the hidden value. Both kinds are in the log hash and count toward `runEvents(n)`. The display book ignores `param` entries and records `fundamental` values for the chart overlay. A noise-only run emits neither, so its golden hash is unchanged.
 - **Parameters.** An agent exposes `params` (a flat object of numbers) and `paramSpecs` (`name`, `label`, `min`, `max`, `step`, `integer`). `Simulation.setParam(agent, name, value)` checks the value against the spec, applies it, and logs a `param` entry at the current time. It takes effect from the agent's next wake. The UI changes parameters only through `setParam`, and sliders are built from `paramSpecs`, so a new agent needs no UI code.
-- **Fundamental value.** The simulation owns it, not an agent. It is a Gaussian random walk in ticks, starting at `initialMid`, that steps by `N(0, sigma²)` at every whole second (default `sigma` 1 tick), drawn from RNG stream 2. It is a float and never enters the book. Steps are taken lazily: before a wake-up at time `t`, every step at a whole second up to `t` is taken and logged at that second. The market preset always runs it, so turning the informed trader on or off does not change the fundamental path. `AgentContext.fundamental` is set only for agents with `informed: true`.
+- **Fundamental value.** The simulation owns it, not an agent. It is a Gaussian random walk in ticks, starting at `initialMid`, that steps by `N(0, sigma²)` at every whole second (default `sigma` 1 tick), drawn from RNG stream 2. It is a float and never enters the book. Its starting value is logged at time 0. Steps are taken lazily: before a wake-up at time `t`, every step at a whole second up to `t` is taken and logged at that second. The market preset always runs it, so turning the informed trader on or off does not change the fundamental path. `AgentContext.fundamental` is set only for agents with `informed: true`.
 - **Toggles and presets.** Agent toggles apply at reset. `marketSimulation(seed, config)` builds the noise trader plus whichever strategic agents are enabled, with optional parameter overrides. Agent ids are fixed per type (noise 1, market maker 2, momentum 3, informed 4), so enabling one agent never changes another's RNG stream. The noise trader is always on. Sliders are live. `noiseSimulation` stays as it was and keeps the phase 2 golden hash; the market preset gets its own.
 - **Market maker.** Wakes every `requoteInterval` seconds, cancels all its resting orders and quotes again. Its reference price is the mid of the book with its own orders excluded, or the last trade price if that book is not two-sided; with neither it does not quote. It quotes `bid = floor(ref - halfSpread - skew * inventory)` and `ask = ceil(ref + halfSpread - skew * inventory)`, each clamped one tick inside the opposite best of the book without its own orders, so it never takes liquidity. At `|inventory| >= inventoryLimit` it quotes only the side that reduces inventory. It tracks inventory from its own fills.
 - **Momentum.** Its return is the change in ticks from the oldest to the newest of the last `lookback` trades (`lookback` is at most 100, the length of `recentTrades`). If the absolute return is at least `threshold`, it sends a market order of `orderSize` in that direction. It wakes every `wakeInterval` seconds.
@@ -247,7 +247,7 @@ Add them in that order, one at a time, and check each one's effect on the market
 | Informed | `threshold` (ticks), `orderSize`, `wakeRate` (per second) | 2, 5, 1 |
 | Fundamental | `sigma` (ticks per step) | 1 |
 
-- **Phase 4 acceptance check.** Each agent is compared with the population it was added to: the maker against noise only, momentum against noise plus maker, informed against noise, maker and momentum. Each comparison runs headless over seeds 1, 2 and 3, and every seed must move the metric in the expected direction:
+- **Phase 4 acceptance check.** Each agent is compared with the population it was added to: the maker against noise only, momentum against noise plus maker, informed against noise, maker and momentum. Each comparison runs headless over seeds 1, 2 and 3, both arms for 3,000 simulated seconds (equal time rather than equal log length, since an agent adds log entries), and every seed must move the metric in the expected direction. `npm run agents` prints the table, and `test/determinism.test.ts` asserts it:
 
 | Agent | Metric | Expected |
 | --- | --- | --- |
@@ -281,6 +281,13 @@ Single-step is the main debugging tool for phase 4, so build it in phase 3 and k
 - Panels, the trade tape and the agent table all read the display book, so they agree with the cursor rather than the engine. Mid is the engine's `(bid + ask) / 2`, which can be a half tick.
 - Extra controls for stepping: "Next market order" runs to just before the first fill of the next market order, and the last entry's levels stay highlighted while paused. Keys: space play/pause, right arrow step, M next market order, R reset.
 - Agent toggles and parameter sliders are phase 4, as in Milestones.
+
+**Conventions** (settled in phase 4)
+
+- A panel above the status line has one box per agent type, built from its `paramSpecs`. A checkbox toggles a strategic agent and applies at reset. A slider on a running agent calls `setParam` when it is released, so one drag logs one change. A slider on an agent that is not running only sets its starting value.
+- Reset starts the new run from the current toggles and slider values. The same seed with the same settings replays the same run; changes made mid-run are in that run's log, not in the next run's starting settings.
+- The price chart overlays the fundamental value as a dashed line, and the status line shows its current value. Fundamental and `param` entries are log entries, so single-step lands on them too.
+- `npm run sim -- --agents mm,momentum,informed` runs the market preset headless and adds realised volatility and tracking error to the summary. Without `--agents` it is the phase 2 noise-only run, with the same hashes as before.
 
 ## Metrics and experiments
 

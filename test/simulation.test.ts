@@ -202,4 +202,87 @@ describe('simulation', () => {
     expect(both.get(5)).toBe(solo.get(5));
     expect(both.get(3)).not.toBe(both.get(5));
   });
+
+  it('setParam checks the spec, applies the value and logs a param entry at the current time', () => {
+    const seen: number[] = [];
+    const agent: Agent = {
+      id: 1,
+      name: 'p',
+      params: { size: 3, rate: 0.5 },
+      paramSpecs: [
+        { name: 'size', label: 'size', min: 1, max: 10, step: 1, integer: true },
+        { name: 'rate', label: 'rate', min: 0, max: 1, step: 0.1 },
+      ],
+      onWake: (ctx) => {
+        seen.push(agent.params!.size!);
+        return { messages: [], nextWake: ctx.now + 1 };
+      },
+      onFill: () => {},
+    };
+    const sim = new Simulation({ seed: 1, agents: [agent] });
+    sim.step(); // t = 0
+    sim.step(); // t = 1
+    sim.setParam(1, 'size', 7);
+    sim.step(); // t = 2
+    expect(seen).toEqual([3, 3, 7]);
+    expect(sim.param(1, 'size')).toBe(7);
+    expect(sim.log).toEqual([{ time: 1, event: { kind: 'param', agent: 1, name: 'size', value: 7 } }]);
+
+    expect(() => sim.setParam(1, 'size', 2.5)).toThrow(/integer/);
+    expect(() => sim.setParam(1, 'size', 11)).toThrow(/outside/);
+    expect(() => sim.setParam(1, 'rate', Number.NaN)).toThrow(/finite/);
+    expect(() => sim.setParam(1, 'nope', 1)).toThrow(/no parameter/);
+    expect(() => sim.setParam(2, 'size', 1)).toThrow(/no parameter/);
+    expect(sim.log).toHaveLength(1); // rejected changes are not logged
+  });
+
+  it('steps the fundamental at every whole second before the wake-up that passes it, logged at that second', () => {
+    const got: Array<number | undefined> = [];
+    const wakeAt = [2.5, 2.7, 6];
+    const mk = (id: number, informed: boolean): Agent => {
+      let i = 0;
+      return {
+        id,
+        name: `a${id}`,
+        informed,
+        onWake: (ctx) => {
+          if (informed) got.push(ctx.fundamental);
+          else expect(ctx.fundamental).toBeUndefined();
+          return { messages: [], nextWake: wakeAt[i++] ?? Infinity };
+        },
+        onFill: () => {},
+      };
+    };
+    const sim = new Simulation({ seed: 4, agents: [mk(1, true), mk(2, false)], fundamental: { initial: 100, sigma: 2 } });
+    expect(sim.log).toEqual([{ time: 0, event: { kind: 'fundamental', value: 100 } }]);
+    while (sim.step());
+    const steps = sim.log.map((e) => [e.time, e.event.kind]);
+    expect(steps).toEqual([0, 1, 2, 3, 4, 5, 6].map((t) => [t, 'fundamental']));
+    const values = sim.log.map((e) => (e.event as { value: number }).value);
+    // Informed agent wakes at 0, 2.5, 2.7 and 6: it sees the value as of the last whole second.
+    expect(got).toEqual([values[0], values[2], values[2], values[6]]);
+    expect(sim.fundamental).toBe(values[6]);
+    expect(new Set(values).size).toBe(7);
+  });
+
+  it('the fundamental path depends only on the seed, not on which agents run', () => {
+    const path = (agents: Agent[]) => {
+      const sim = new Simulation({ seed: 8, agents, fundamental: { initial: 50, sigma: 1 } });
+      sim.runUntil(20.5); // both populations wake after 20 and before 20.5, so steps 1..20 are taken
+      return sim.log.filter((e) => e.event.kind === 'fundamental').map((e) => [e.time, (e.event as { value: number }).value]);
+    };
+    const sleeper = (id: number, every: number): Agent => ({
+      id,
+      name: 's',
+      onWake: (ctx) => {
+        ctx.rng.next();
+        return { messages: [], nextWake: ctx.now + every };
+      },
+      onFill: () => {},
+    });
+    const a = path([sleeper(1, 0.3)]);
+    const b = path([sleeper(1, 0.7), sleeper(2, 1.1)]);
+    expect(a).toEqual(b);
+    expect(a).toHaveLength(21);
+  });
 });
