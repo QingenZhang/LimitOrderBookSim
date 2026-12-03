@@ -1,0 +1,316 @@
+# Limit Order Book Sim: Design Doc
+
+## Overview
+
+A browser-based agent simulation of a single-instrument limit order book. Agents with simple strategies trade through a price-time-priority matching engine, and the UI shows spread, depth and price impact as they emerge.
+
+This doc is the build spec for development in Claude Code. Each phase in Milestones has acceptance criteria that can be checked by running tests or a seeded simulation.
+
+**Goals**
+
+- A correct, deterministic matching engine that runs headless.
+- Every run reproducible from a single integer seed.
+- A live view that makes the microstructure watchable, including single-stepping.
+- A small agent interface, so a new strategy is one file.
+- Metrics good enough to state a hypothesis, change one parameter and read the answer off a chart.
+
+**Non-goals**
+
+- Real market data, multiple instruments, or any backend or networking.
+- Latency modelling, fees, or exchange-specific order types (iceberg, pegged, auctions).
+- Performance tuning beyond smooth playback. Correctness and clarity come first.
+
+## Tech stack and repo layout
+
+TypeScript in the browser with no backend. The engine and simulation are plain modules that also run under Node for tests and batch runs.
+
+| Concern | Choice |
+| --- | --- |
+| Language | TypeScript, `strict` on |
+| Build and dev server | Vite |
+| Tests | Vitest, with fast-check for property tests |
+| Rendering | Canvas 2D, no chart library |
+| UI framework | None. Plain DOM for controls |
+| Headless runner | Node script run with `tsx` |
+
+```
+lob-sim/
+  CLAUDE.md
+  docs/DESIGN.md          this doc
+  src/
+    engine/               matching engine, zero dependencies
+      types.ts
+      book.ts
+      engine.ts
+    sim/                  clock, RNG, scheduler, run loop
+      rng.ts
+      scheduler.ts
+      simulation.ts
+    agents/               one file per agent
+      agent.ts            interface
+      noise.ts
+      marketMaker.ts
+      momentum.ts
+      informed.ts
+    metrics/              collectors that consume the event stream
+    ui/                   canvas panels and controls
+    main.ts               browser entry
+  scripts/run.ts          headless entry
+  test/
+```
+
+## Architecture
+
+Dependencies point one way: `ui` and `metrics` depend on `sim`, `sim` and `agents` depend on `engine`, and `engine` depends on nothing. The engine never imports the DOM, a clock or a random number generator.
+
+```
+ui ──────┐
+metrics ─┼──> sim ──> engine
+agents ──┘     │
+               └──> agents (via the Agent interface)
+```
+
+One tick of the simulation runs in this order:
+
+1. The scheduler pops the next wake-up, ordered by `(time, sequence)`.
+2. The simulation calls that agent's `onWake` with a read-only book view.
+3. The agent returns zero or more messages (limit, market, cancel) and its next wake-up time.
+4. The simulation submits each message to the engine.
+5. The engine returns a list of events (`accepted`, `trade`, `cancelled`, `rejected`).
+6. The simulation appends the events to the log, routes fills to the agents involved, and passes them to the metric collectors.
+7. The UI reads state once per animation frame. It never drives the simulation directly.
+
+The event log is the single source of truth. Metrics, the trade tape and replay are all derived from it.
+
+## Data model
+
+Prices are integer ticks and sizes are integer lots. No floats enter the book. Time is a float in abstract seconds and is only used for ordering and metrics.
+
+```ts
+type Side = 'buy' | 'sell';
+type OrderId = number;   // assigned by the engine, monotonically increasing
+type AgentId = number;
+
+type Message =
+  | { kind: 'limit';  agent: AgentId; side: Side; price: number; qty: number }
+  | { kind: 'market'; agent: AgentId; side: Side; qty: number }
+  | { kind: 'cancel'; agent: AgentId; orderId: OrderId };
+
+interface RestingOrder {
+  id: OrderId;
+  agent: AgentId;
+  side: Side;
+  price: number;
+  remaining: number;
+  seq: number;           // arrival sequence, defines time priority
+}
+
+type EngineEvent =
+  | { kind: 'accepted';  orderId: OrderId; agent: AgentId; side: Side; price: number; qty: number }
+  | { kind: 'trade';     price: number; qty: number; aggressor: Side;
+      takerAgent: AgentId; makerAgent: AgentId; makerOrderId: OrderId }
+  | { kind: 'cancelled'; orderId: OrderId; agent: AgentId; remaining: number }
+  | { kind: 'rejected';  agent: AgentId; reason: string };
+
+interface BookView {
+  bestBid(): number | null;
+  bestAsk(): number | null;
+  mid(): number | null;
+  depth(side: Side, levels: number): Array<{ price: number; qty: number }>;
+}
+```
+
+Book structure: each side keeps a map from price to a FIFO queue of resting orders, plus a sorted list of live prices. A separate `Map<OrderId, RestingOrder>` gives O(1) cancel lookup. Start with the simplest structure that passes the tests. Optimise only if playback stutters.
+
+## Matching engine spec
+
+The engine exposes one method, `submit(message): EngineEvent[]`, plus a read-only `BookView`. It is synchronous and deterministic.
+
+**Rules**
+
+- Price-time priority: best price first, then earliest `seq` within a level.
+- A limit order that crosses the spread matches against the opposite side until it is filled or no longer crosses. Any remainder rests at its limit price.
+- A market order matches until it is filled or the opposite side is empty. Any unfilled remainder is cancelled, never rested.
+- Trades execute at the resting order's price.
+- Partial fills keep the resting order's time priority.
+- Cancel removes the remaining quantity. An agent can only cancel its own orders.
+
+**Invariants** (checked by property tests after every message)
+
+- The book is never crossed or locked: `bestBid < bestAsk` whenever both exist.
+- Quantity is conserved: submitted quantity equals filled plus resting plus cancelled.
+- No resting order has `remaining <= 0`, and no price level is empty.
+- Within a level, orders are in ascending `seq`.
+- Every trade has equal quantity on the taker and maker side.
+
+**Edge cases**
+
+- `qty <= 0`, non-integer price or quantity, or `price <= 0`: reject.
+- Cancel of an unknown, already filled or foreign order: reject.
+- Market order against an empty side: emit one `cancelled` event for the full quantity.
+- Self-trade: allowed in v1. See Open questions.
+
+## Simulation loop
+
+A discrete-event loop: time jumps from one wake-up to the next, with no fixed timestep.
+
+- **Scheduler:** a min-heap of `(time, seq, agentId)`. The `seq` tie-break makes ordering deterministic when two wake-ups share a time.
+- **RNG:** a small seeded generator (mulberry32 or similar). `Math.random` is banned in `src/`. Each agent gets its own stream derived from the master seed and its id, so adding an agent does not change the other agents' draws.
+- **Run control:** `step()` processes one wake-up, `runUntil(time)` and `runEvents(n)` build on it.
+
+**Zero-intelligence noise flow**
+
+The baseline population is a noise trader that places random orders with no view of value. It keeps the book populated and gives the strategic agents something to trade against.
+
+| Parameter | Meaning | Starting value |
+| --- | --- | --- |
+| `limitRate` | Limit order arrivals per second | 10 |
+| `marketRate` | Market order arrivals per second | 1 |
+| `cancelRate` | Cancel probability per resting order per second | 0.1 |
+| `maxOffset` | Limit price drawn uniformly within this many ticks of the opposite best | 20 |
+| `qty` | Order size in lots, uniform | 1 to 10 |
+| `initialMid` | Starting mid price in ticks | 10,000 |
+
+The starting values are guesses to tune in phase 2, not calibrated figures. The target is a book that stays two-sided with a spread of a few ticks.
+
+Seed the book before the first event with a ladder of resting orders on both sides, so early market orders have something to hit.
+
+## Agents
+
+Every agent implements one interface. An agent sees the book and its own fills, and returns messages plus the time it wants to wake next.
+
+```ts
+interface AgentContext {
+  now: number;
+  book: BookView;
+  rng: Rng;
+  recentTrades: ReadonlyArray<{ time: number; price: number; qty: number }>;
+  fundamental?: number;   // only populated for agents flagged as informed
+}
+
+interface Agent {
+  id: AgentId;
+  name: string;
+  onWake(ctx: AgentContext): { messages: Message[]; nextWake: number };
+  onFill(fill: { orderId: OrderId; side: Side; price: number; qty: number; time: number }): void;
+}
+```
+
+The simulation tracks cash and inventory per agent from the event log. Agents do not report their own PnL.
+
+| Agent | Behaviour | Key parameters |
+| --- | --- | --- |
+| Noise | Zero-intelligence flow from the previous section | Rates, offset, size |
+| Market maker | Quotes a bid and an ask around mid, cancels and re-quotes each wake. Shifts both quotes against its inventory to mean-revert it | Half-spread, quote size, skew per lot, inventory limit |
+| Momentum | Computes the return over the last N trades. Sends a market order in that direction when it exceeds a threshold | Lookback N, threshold, order size |
+| Informed | Sees a hidden fundamental value that follows a random walk. Trades toward it when it differs from mid by more than a threshold | Threshold, order size, wake rate |
+
+Add them in that order, one at a time, and check each one's effect on the market before adding the next.
+
+## Visualisation
+
+One page, four panels and a control bar. The render loop reads simulation state once per animation frame and advances the simulation by a number of events set by the speed control.
+
+| Panel | Shows |
+| --- | --- |
+| Depth ladder | Bid and ask quantity per price level around mid, as horizontal bars. Levels touched in the last frame flash |
+| Price chart | Mid price over time with the bid-ask spread shaded. Optional overlay of the hidden fundamental value |
+| Trade tape | Scrolling list of recent trades: time, price, size, aggressor side, taker and maker agent |
+| Agent table | Per agent: inventory, cash, mark-to-mid PnL, order count |
+
+**Controls**
+
+- Play, pause, single-step, and speed in events per frame.
+- Seed input and reset. The same seed must replay the same run.
+- A toggle per agent type, and sliders for its key parameters.
+
+Single-step is the main debugging tool for phase 4, so build it in phase 3 and keep it working.
+
+## Metrics and experiments
+
+Metric collectors subscribe to the event log and never touch the engine. Each one is a small class with `onEvent` and a `snapshot` method.
+
+| Metric | Definition |
+| --- | --- |
+| Quoted spread | `bestAsk - bestBid`, time-weighted |
+| Effective spread | `2 * abs(tradePrice - midBeforeTrade)`, volume-weighted |
+| Depth | Total resting quantity within k ticks of mid, per side |
+| Price impact curve | Mean mid move after a market order, bucketed by order size |
+| Realised volatility | Standard deviation of mid returns sampled at a fixed interval |
+| Agent PnL | Cash plus inventory marked to mid |
+| Maker spread capture | Sum over maker fills of the distance between fill price and mid at fill time |
+| Maker adverse selection | Sum over maker fills of the mid move against the fill over a horizon h |
+
+Maker PnL should be close to spread capture minus adverse selection, plus inventory drift. If the two components do not roughly reconcile, the accounting has a bug.
+
+**Starter experiments**
+
+- Turn the market maker on and off. Expect a tighter quoted spread with it on.
+- Raise the informed trader's wake rate. Expect the maker's adverse selection to rise and its PnL to fall.
+- Add the momentum trader. Expect higher realised volatility and fatter return tails.
+
+Each experiment should run headless across several seeds, since one seed proves nothing.
+
+## Testing strategy
+
+The engine carries most of the testing weight, because every later phase trusts it.
+
+- **Unit tests:** one per rule and edge case in the engine spec, written before the implementation.
+- **Property tests:** fast-check generates random sequences of valid and invalid messages. After every message, assert all engine invariants.
+- **Reference model:** a deliberately naive engine (one unsorted array, linear scans) in `test/`. Property tests feed both engines the same sequence and require identical event streams.
+- **Determinism test:** run the simulation twice with the same seed and compare a hash of the event log. Run it once with a different seed and require a different hash.
+- **Golden run:** commit the event-log hash for one fixed seed and configuration. An unintended behaviour change breaks it. Update it deliberately when behaviour is meant to change.
+- **Agents and metrics:** small scripted scenarios with hand-computed expected values, such as one maker fill followed by a known mid move.
+
+The UI is checked by eye. No UI tests in v1.
+
+## Milestones
+
+Six phases, built in order. A phase is finished only when its acceptance criteria pass.
+
+| Phase | Build | Done when |
+| --- | --- | --- |
+| 1. Matching engine | `src/engine`, unit tests, property tests, reference model | All invariants hold over at least 1,000 random sequences, and the event stream matches the reference model |
+| 2. Simulation loop | Scheduler, seeded RNG, noise agent, headless runner | A 100,000-event run keeps a two-sided, uncrossed book, and the same seed gives the same event-log hash |
+| 3. Live visualisation | Four panels, play, pause, step, speed, seed and reset | A market order can be single-stepped and seen walking the ladder level by level |
+| 4. Strategic agents | Market maker, then momentum, then informed, each with toggles and sliders | Each agent changes at least one metric in the expected direction when switched on |
+| 5. Metrics and experiments | Collectors, impact curve, maker PnL decomposition, multi-seed headless runs | The three starter experiments run from one command and print a comparison table |
+| 6. Stretch | Liquidity shocks, parameter sweeps, event-log replay | Optional. Pick by interest |
+
+Phases 1 and 2 have no UI. Resist drawing anything until the phase 2 criteria pass.
+
+## Claude Code handoff
+
+Save this doc as `docs/DESIGN.md` in an empty repo, add the `CLAUDE.md` below, and run one phase per session.
+
+**CLAUDE.md** — see the repo root.
+
+**First prompt**
+
+```
+Read docs/DESIGN.md. Scaffold the repo per the Tech stack section, then implement
+Phase 1 only: types, book, engine, unit tests for every rule and edge case, the
+naive reference engine in test/, and fast-check property tests for the invariants.
+Write the tests before the implementation. Stop when the Phase 1 acceptance
+criteria pass and show me the test output.
+```
+
+**Prompts for later phases**
+
+Use the same pattern for each phase: name the phase, point at its sections, and restate its acceptance criteria as the stopping condition. Start a fresh session per phase so the context holds the spec and the current code, not the history of earlier phases.
+
+For phases 3 and 4, review in the browser yourself. The acceptance criteria there are visual, and Claude Code cannot see the canvas unless you give it a screenshot.
+
+## Open questions
+
+Each question has a default, so development is not blocked. Change the default here before the phase that depends on it.
+
+| Question | Default | Affects |
+| --- | --- | --- |
+| Self-trade prevention? | Off. An agent can trade with itself | Phase 1 |
+| Do agents see the book with a delay? | No. Zero latency | Phase 2 |
+| How does the fundamental value move? | Gaussian random walk in ticks, one step per second | Phase 4 |
+| Is there an inventory or cash limit per agent? | Maker has an inventory limit. Others are unconstrained | Phase 4 |
+| Are agent parameters editable mid-run? | Yes, via sliders. A change is logged as an event so replays stay exact | Phase 3 |
+| What horizon h for adverse selection? | 5 seconds of simulated time | Phase 5 |
+| Where do headless results go? | CSV in `out/`, one row per seed and configuration | Phase 5 |
