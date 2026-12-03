@@ -10,7 +10,8 @@
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
     "sim": "tsx scripts/run.ts",
-    "agents": "tsx scripts/agents.ts"
+    "agents": "tsx scripts/agents.ts",
+    "experiments": "tsx scripts/experiments.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",

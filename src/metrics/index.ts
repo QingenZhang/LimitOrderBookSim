@@ -1,4 +1,4 @@
-// The phase 4 metric set, run over a simulation's log. See docs/DESIGN.md, "Agents" (phase 4 acceptance check).
+// Metric collectors, and the phase 4 metric set run over a simulation's log. See docs/DESIGN.md, "Agents" (phase 4 acceptance check).
 import type { LogEntry } from '../sim/simulation';
 import { MetricsRunner } from './collector';
 import { QuotedSpread } from './quotedSpread';
@@ -8,7 +8,12 @@ import { RealisedVolatility } from './volatility';
 export { MetricsRunner, TimeWeightedMean, type Collector } from './collector';
 export { QuotedSpread } from './quotedSpread';
 export { TrackingError } from './trackingError';
-export { RealisedVolatility, type VolatilitySnapshot } from './volatility';
+export { RealisedVolatility, excessKurtosis, type VolatilitySnapshot } from './volatility';
+export { TakerTracker, HorizonQueue, type TakerOrder } from './arrival';
+export { EffectiveSpread } from './effectiveSpread';
+export { Depth, DEPTH_TICKS, type DepthSnapshot } from './depth';
+export { PriceImpact, IMPACT_BUCKETS, IMPACT_HORIZON, type ImpactBucket } from './priceImpact';
+export { MakerPnl, ADVERSE_SELECTION_HORIZON, type MakerPnlSnapshot } from './makerPnl';
 
 export interface MarketMetrics {
   quotedSpread: number | null;

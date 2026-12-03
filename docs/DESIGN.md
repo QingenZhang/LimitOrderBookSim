@@ -316,6 +316,33 @@ Maker PnL should be close to spread capture minus adverse selection, plus invent
 
 Each experiment should run headless across several seeds, since one seed proves nothing.
 
+**Conventions** (settled before phase 5, where the text above left a choice)
+
+- **Arrival mid.** A taker order is a market order or a limit order that trades on arrival. Its arrival mid is the mid of the display book just before its first log entry (`accepted` for a limit order, its first `trade` for a market order). Effective spread, price impact, spread capture and adverse selection all measure from the arrival mid, so every fill of one order uses the same reference, however many levels it walks.
+- **Mark.** Where a metric needs the mid at some time and the book is one-sided then, it uses the last defined mid instead. Before any mid exists, a fill is marked at its own price. The final mark (the mark after the last entry) values open inventory.
+- **Horizon times.** The mid at time `g` is the state after every entry with time `<= g`, as for volatility sampling. A horizon that runs past the end of the log is measured at the final mark.
+- **Effective spread.** `2 * abs(price - arrivalMid)` per trade, weighted by trade quantity, over every taker order. Trades with no arrival mid are skipped.
+- **Depth.** Within `k = 5` ticks of mid: bid quantity at prices `>= mid - k`, ask quantity at prices `<= mid + k`. Time-weighted per side, with one-sided stretches carrying no weight.
+- **Price impact curve.** Market orders only. An order's size is filled plus cancelled quantity. Its impact is `sign * (mark(t + 1) - arrivalMid)`, where `t` is the time of its last fill, `sign` is +1 for a buy and -1 for a sell, and the horizon is 1 second. Buckets by size: 1–2, 3–5, 6–10 and more than 10 lots. Each bucket reports its order count and mean impact. Orders with no arrival mid (the opposite side was empty) are skipped.
+- **Return tails.** Excess kurtosis of the same one-second mid changes that realised volatility uses: `m4 / m2² - 3` with central moments divided by `n`. Null with fewer than 4 samples or zero variance.
+- **Maker PnL decomposition.** "Maker" is the market-maker agent (id 2). For each of its fills with `s` = +1 if it bought and -1 if it sold, quantity `q`, price `p`, arrival mid `m0` of the taker (or `p` if there is none), and `mh` the mark at the fill time plus `h = 5` seconds:
+  - spread capture `= Σ s * q * (m0 - p)`
+  - adverse selection `= Σ s * q * (m0 - mh)`
+  - inventory drift `= Σ s * q * (mT - mh)`, with `mT` the final mark
+  - PnL is `markToMid` of the maker's ledger account at `mT`.
+  With these definitions, PnL equals spread capture minus adverse selection plus inventory drift exactly. The experiments record the residual, and a test requires it to be zero to rounding error.
+- **Experiments.** `npm run experiments` (`scripts/experiments.ts`) runs each experiment's base and variant arms over seeds 1, 2 and 3, 3,000 simulated seconds per arm. It prints one row per experiment, seed and metric with the expected and observed direction, plus a count per experiment of the seeds that moved as expected. It does not fail when a direction is wrong: the phase 5 criterion is that the experiments run and print, and an unexpected result is a finding. It writes every metric for every arm and seed to `out/experiments.csv`.
+
+| Experiment | Base | Variant | Metrics and expected direction |
+| --- | --- | --- | --- |
+| Market maker | Noise only | Plus market maker | Quoted spread falls |
+| Informed wake rate | All agents | Informed `wakeRate` 1 → 3 | Maker adverse selection rises, maker PnL falls |
+| Momentum | Noise and market maker | Plus momentum | Realised volatility rises, excess kurtosis rises |
+
+- **CSV.** One row per experiment, arm (`base` or `variant`) and seed, one column per metric, empty where a metric is null. Columns are fixed in `src/metrics/experiments.ts`.
+- **Headless only.** Phase 5 adds no UI. Its metrics are read from the table and the CSV.
+- **Phase 5 result.** Over seeds 1, 2 and 3 the maker narrows the quoted spread, a faster informed trader raises the maker's adverse selection and lowers its PnL, and momentum raises realised volatility, on every seed. Momentum *lowers* excess kurtosis on every seed (about 3.8 to 2.6 on average). In absolute terms the tails do get fatter: one-second moves of 3 ticks or more are about twice as common (0.3% to 0.7% of samples). But the share of zero changes falls from about 52% to 46%, so the variance grows faster than the tails, and the share of moves beyond 4 standard deviations stays flat or falls. Excess kurtosis measures tails relative to the variance, so it falls. "Fatter return tails" holds in ticks but not relative to volatility. That is recorded as a finding, not tuned away. The maker PnL residual is exactly zero on every run.
+
 ## Testing strategy
 
 The engine carries most of the testing weight, because every later phase trusts it.
@@ -377,5 +404,5 @@ Each question has a default, so development is not blocked. Change the default h
 | How does the fundamental value move? | Gaussian random walk in ticks, one step per second. Settled: see Agents, phase 4 conventions | Phase 4 |
 | Is there an inventory or cash limit per agent? | Maker has an inventory limit, at which it quotes only the reducing side. Others are unconstrained | Phase 4 |
 | Are agent parameters editable mid-run? | Yes, via sliders. A change is logged as a `param` entry so replays stay exact. Agent toggles apply at reset | Phase 4 |
-| What horizon h for adverse selection? | 5 seconds of simulated time | Phase 5 |
-| Where do headless results go? | CSV in `out/`, one row per seed and configuration | Phase 5 |
+| What horizon h for adverse selection? | 5 seconds of simulated time. Settled: see Metrics and experiments, phase 5 conventions | Phase 5 |
+| Where do headless results go? | CSV in `out/`, one row per seed and configuration. Settled: `out/experiments.csv`, see phase 5 conventions | Phase 5 |

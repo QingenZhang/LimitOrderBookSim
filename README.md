@@ -12,7 +12,7 @@ The full spec, including the milestone plan and the conventions settled so far, 
 | 2 | Simulation loop, seeded RNG, noise agent, headless runner | Done |
 | 3 | Live visualisation with per-event single-step | Done |
 | 4 | Strategic agents (market maker, momentum, informed) | Done |
-| 5 | Metrics and experiments | Not started |
+| 5 | Metrics and experiments | Done |
 | 6 | Stretch | Not started |
 
 Agents: a zero-intelligence noise trader (always on), a market maker, a momentum trader and an informed trader who sees a hidden fundamental value.
@@ -39,6 +39,7 @@ Then open the URL Vite prints. Other commands:
 | `npm run build` | Typecheck, then build the browser bundle |
 | `npm run sim` | Headless run (`scripts/run.ts`) |
 | `npm run agents` | Phase 4 check: each agent's effect on the market over several seeds (`scripts/agents.ts`) |
+| `npm run experiments` | Phase 5: the three starter experiments, a comparison table and `out/experiments.csv` (`scripts/experiments.ts`) |
 
 ## Headless runs
 
@@ -53,6 +54,12 @@ npm run agents
 ```
 
 Runs each strategic agent against the population it was added to, over seeds 1, 2 and 3, and prints the metric it should move: the market maker narrows the quoted spread, momentum raises realised volatility, and the informed trader pulls mid toward the fundamental value.
+
+```bash
+npm run experiments
+```
+
+Runs the three starter experiments (market maker on, informed wake rate 1 to 3, momentum on), each as a base and a variant arm over seeds 1, 2 and 3 for 3,000 simulated seconds. Prints one row per experiment, seed and metric with the expected and observed direction, and writes every metric for every run to `out/experiments.csv`: quoted and effective spread, depth within 5 ticks, realised volatility and excess kurtosis, tracking error, the price impact curve by order size, and the market maker's PnL split into spread capture, adverse selection and inventory drift. Options: `--seeds a,b,c`, `--seconds N`, `--out path`. An unexpected direction is reported, not treated as a failure.
 
 ## The browser view
 
@@ -76,11 +83,12 @@ src/
   engine/   matching engine: types, book, engine. Imports nothing outside src/engine
   sim/      scheduler, seeded RNG, simulation loop, presets, log hash, display book
   agents/   agent interface and one file per agent
-  metrics/  collectors that read the event log (quoted spread, volatility, tracking error)
+  metrics/  collectors that read the event log, and the phase 5 experiments
   ui/       canvas panels and the playback player
   main.ts   browser entry
 scripts/run.ts      headless entry
 scripts/agents.ts   phase 4 agent-effect check
+scripts/experiments.ts  phase 5 starter experiments
 test/            unit, property, reference-model and determinism tests
 docs/DESIGN.md   the spec
 ```
@@ -99,7 +107,7 @@ Dependencies point one way: `ui` and `metrics` depend on `sim`, `sim` and `agent
 - fast-check property tests that check the book invariants (never crossed, quantity conserved, FIFO within a level) after every message.
 - A naive reference engine in `test/referenceEngine.ts`. Both engines get the same random message sequences and must emit identical event streams.
 - Determinism tests: the same seed gives the same event-log hash, a different seed a different one, and committed golden hashes (noise only, and all agents) catch unintended behaviour changes.
-- Agents and metrics in small scripted scenarios with hand-computed values, and the phase 4 agent-effect check.
+- Agents and metrics in small scripted scenarios with hand-computed values, the phase 4 agent-effect check, and an exact reconciliation of maker PnL against its decomposition.
 
 ## Contributing
 
