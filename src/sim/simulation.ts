@@ -2,6 +2,7 @@
 import { checkParam, type Agent, type AgentContext, type ParamSpec } from '../agents/agent';
 import { Engine } from '../engine/engine';
 import type { AgentId, BookView, EngineEvent, Message, OrderId, RestingOrder } from '../engine/types';
+import { Ledger, type Account } from './ledger';
 import { createRng, deriveSeed, type Rng } from './rng';
 import { Scheduler } from './scheduler';
 
@@ -32,10 +33,7 @@ export interface AgentInfo {
   paramSpecs: readonly ParamSpec[];
 }
 
-export interface Account {
-  cash: number; // integer ticks x lots
-  inventory: number; // integer lots
-}
+export type { Account } from './ledger';
 
 export interface SimulationOptions {
   seed: number;
@@ -59,7 +57,7 @@ export class Simulation {
   private readonly scheduler = new Scheduler();
   private readonly agents = new Map<AgentId, Agent>();
   private readonly rngs = new Map<AgentId, Rng>();
-  private readonly accounts = new Map<AgentId, Account>();
+  private readonly ledger = new Ledger();
   /** Resting order ids per agent, in ascending id order. */
   private readonly open = new Map<AgentId, Set<OrderId>>();
   /** Owner of every order id the engine has issued and that may still rest. */
@@ -81,7 +79,6 @@ export class Simulation {
       if (this.agents.has(agent.id)) throw new Error(`duplicate agent id ${agent.id}`);
       this.agents.set(agent.id, agent);
       this.rngs.set(agent.id, createRng(deriveSeed(options.seed, AGENT_STREAM, agent.id)));
-      this.accounts.set(agent.id, { cash: 0, inventory: 0 });
       this.open.set(agent.id, new Set());
     }
     this.fundamentalOptions = options.fundamental;
@@ -141,9 +138,9 @@ export class Simulation {
     }));
   }
 
+  /** Cash and inventory as of the last logged entry. */
   account(agent: AgentId): Account {
-    const a = this.accounts.get(agent);
-    return a ? { ...a } : { cash: 0, inventory: 0 };
+    return this.ledger.account(agent);
   }
 
   openOrders(agent: AgentId): RestingOrder[] {
@@ -218,8 +215,9 @@ export class Simulation {
     }
   }
 
-  /** Update open orders, accounts and recent trades, and route fills. */
+  /** Update accounts, open orders and recent trades, and route fills. */
   private apply(event: LogEvent): void {
+    this.ledger.apply(event);
     switch (event.kind) {
       case 'accepted':
         this.owner.set(event.orderId, event.agent);
@@ -231,8 +229,6 @@ export class Simulation {
       case 'trade': {
         const { price, qty, aggressor } = event;
         const makerSide = aggressor === 'buy' ? 'sell' : 'buy';
-        this.settle(event.takerAgent, aggressor === 'buy' ? qty : -qty, price);
-        this.settle(event.makerAgent, makerSide === 'buy' ? qty : -qty, price);
         this.syncOrder(event.makerOrderId);
         this.trades.push({ time: this.time, price, qty });
         if (this.trades.length > this.recentTradeLimit) this.trades.shift();
@@ -258,12 +254,5 @@ export class Simulation {
       this.open.get(agent)?.delete(id);
       this.owner.delete(id);
     }
-  }
-
-  private settle(agent: AgentId, signedQty: number, price: number): void {
-    const a = this.accounts.get(agent);
-    if (!a) return;
-    a.inventory += signedQty;
-    a.cash -= signedQty * price;
   }
 }

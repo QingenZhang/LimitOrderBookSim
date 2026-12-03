@@ -218,7 +218,7 @@ interface Agent {
 }
 ```
 
-The simulation tracks cash and inventory per agent from the event log. Agents do not report their own PnL.
+The simulation tracks cash and inventory per agent from the event log. Agents do not report their own PnL. `src/sim/ledger.ts` is the only code that turns trades into cash and inventory, and `markToMid` there is the only definition of PnL. The simulation, the display book and metric collectors each keep a `Ledger` fed with the entries they have applied, rather than doing their own accounting.
 
 | Agent | Behaviour | Key parameters |
 | --- | --- | --- |
