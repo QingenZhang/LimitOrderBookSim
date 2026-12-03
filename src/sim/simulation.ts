@@ -71,6 +71,11 @@ export class Simulation {
     return this.entries;
   }
 
+  /** Agents in the order they were given, with their names. */
+  agentList(): Array<{ id: AgentId; name: string }> {
+    return [...this.agents.values()].map((a) => ({ id: a.id, name: a.name }));
+  }
+
   account(agent: AgentId): Account {
     const a = this.accounts.get(agent);
     return a ? { ...a } : { cash: 0, inventory: 0 };

@@ -4,9 +4,53 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>lob-sim</title>
+    <style>
+      :root { color-scheme: dark; }
+      * { box-sizing: border-box; }
+      body { margin: 0; background: #0d1014; color: #c9d1d9; font: 13px system-ui, sans-serif; }
+      #controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 12px; border-bottom: 1px solid #262b33; }
+      #controls button, #controls select, #controls input { background: #1c2128; color: inherit; border: 1px solid #30363d; border-radius: 4px; padding: 4px 10px; font: inherit; }
+      #controls button:hover { background: #262c36; }
+      #controls input[type='number'] { width: 90px; }
+      #controls .sep { width: 1px; height: 20px; background: #30363d; }
+      #controls .hint { color: #7d8590; font-size: 12px; }
+      #status { padding: 6px 12px; font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; border-bottom: 1px solid #262b33; white-space: pre; overflow-x: auto; }
+      #status .incoming { color: #f2cc60; }
+      main { display: grid; grid-template-columns: minmax(320px, 1fr) 2fr; grid-template-rows: 1fr 1fr; gap: 8px; padding: 8px; height: calc(100vh - 100px); min-height: 520px; }
+      section { background: #14171c; border: 1px solid #262b33; border-radius: 6px; display: flex; flex-direction: column; min-height: 0; }
+      section h2 { margin: 0; padding: 6px 10px; font-size: 12px; font-weight: 600; color: #7d8590; text-transform: uppercase; letter-spacing: 0.05em; border-bottom: 1px solid #262b33; }
+      section canvas { flex: 1; width: 100%; min-height: 0; display: block; }
+      #ladder-panel { grid-row: 1 / span 2; }
+      .scroll { flex: 1; overflow: auto; }
+      table { width: 100%; border-collapse: collapse; font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; }
+      th, td { text-align: right; padding: 2px 10px; white-space: nowrap; }
+      th { position: sticky; top: 0; background: #14171c; color: #7d8590; font-weight: normal; }
+      td.l, th.l { text-align: left; }
+      .buy { color: #3fb27f; }
+      .sell { color: #e5534b; }
+      #bottom { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; min-height: 0; }
+    </style>
   </head>
   <body>
-    <div id="app"></div>
+    <div id="controls">
+      <button id="play" title="Space">Play</button>
+      <button id="step" title="Right arrow">Step</button>
+      <button id="next-market" title="M">Next market order</button>
+      <label>Speed <select id="speed" title="Log entries per frame"></select> events/frame</label>
+      <span class="sep"></span>
+      <label>Seed <input id="seed" type="number" value="1" step="1" /></label>
+      <button id="reset" title="R">Reset</button>
+      <span class="hint">Space play/pause · → step one event · M run to next market order · R reset</span>
+    </div>
+    <div id="status"></div>
+    <main>
+      <section id="ladder-panel"><h2>Depth ladder</h2><canvas id="ladder"></canvas></section>
+      <section><h2>Price: mid and spread (last 60 s)</h2><canvas id="chart"></canvas></section>
+      <div id="bottom">
+        <section><h2>Trade tape</h2><div class="scroll"><table id="tape"></table></div></section>
+        <section><h2>Agents</h2><div class="scroll"><table id="agents"></table></div></section>
+      </div>
+    </main>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
