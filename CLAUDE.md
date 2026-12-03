@@ -7,6 +7,7 @@ Limit order book simulation. The spec is docs/DESIGN.md. Read it before changing
 - npm test           run Vitest once
 - npm run typecheck  tsc --noEmit
 - npm run sim        headless run (scripts/run.ts)
+- npm run agents     phase 4 agent-effect check (scripts/agents.ts)
 
 ## Rules
 - Work on one milestone phase at a time. Do not start the next phase until the current one's acceptance criteria pass.

@@ -1,7 +1,7 @@
 // The playback controller behind the UI. See docs/DESIGN.md, "Visualisation" (phase 3 conventions).
 import { describe, expect, it } from 'vitest';
 import { hashLog } from '../src/sim/hash';
-import { noiseSimulation } from '../src/sim/presets';
+import { AGENT_IDS, marketSimulation } from '../src/sim/presets';
 import { Player } from '../src/ui/player';
 
 describe('Player', () => {
@@ -49,7 +49,7 @@ describe('Player', () => {
     p.toNextMarket();
     p.advance(5000);
     const n = p.view.cursor;
-    const headless = noiseSimulation(42);
+    const headless = marketSimulation(42);
     headless.runEvents(n);
     expect(hashLog(headless.log.slice(0, n))).toBe(hashLog(p.sim.log.slice(0, n)));
   });
@@ -75,7 +75,36 @@ describe('Player', () => {
     expect(hashLog(p.sim.log.slice(0, 2000))).not.toBe(hash);
   });
 
-  it('lists agents with names', () => {
-    expect(new Player(1).sim.agentList()).toEqual([{ id: 1, name: 'noise' }]);
+  it('lists agents with names and parameter specs, and resets with a new population', () => {
+    const p = new Player(1);
+    expect(p.sim.agentList().map((a) => [a.id, a.name])).toEqual([[1, 'noise']]);
+    expect(p.sim.agentList()[0]!.paramSpecs.map((s) => s.name)).toContain('limitRate');
+    p.reset(1, { marketMaker: true, informed: true });
+    expect(p.sim.agentList().map((a) => a.name)).toEqual(['noise', 'market maker', 'informed']);
+    expect(p.config).toEqual({ marketMaker: true, informed: true });
+    p.reset(2); // keeps the population
+    expect(p.sim.agentList()).toHaveLength(3);
+  });
+
+  it('applies a parameter change through the simulation log, and a run with it replays exactly', () => {
+    const run = () => {
+      const p = new Player(9, { marketMaker: true });
+      p.advance(500);
+      p.setParam(AGENT_IDS.marketMaker, 'halfSpread', 2.5);
+      p.advance(500);
+      return p;
+    };
+    const p = run();
+    expect(p.sim.param(AGENT_IDS.marketMaker, 'halfSpread')).toBe(2.5);
+    const entry = p.sim.log.find((e) => e.event.kind === 'param');
+    expect(entry?.event).toEqual({ kind: 'param', agent: AGENT_IDS.marketMaker, name: 'halfSpread', value: 2.5 });
+    expect(hashLog(p.sim.log)).toBe(hashLog(run().sim.log));
+  });
+
+  it('records the fundamental value in the series', () => {
+    const p = new Player(4);
+    p.advance(3000);
+    expect(p.series.at(-1)!.fundamental).toBe(p.view.fundamental);
+    expect(p.view.fundamental).not.toBeNull();
   });
 });

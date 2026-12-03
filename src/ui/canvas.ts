@@ -25,4 +25,5 @@ export const COLORS = {
   flash: '#f2cc60',
   mid: '#79c0ff',
   spread: 'rgba(121, 192, 255, 0.18)',
+  fundamental: '#d29922',
 };

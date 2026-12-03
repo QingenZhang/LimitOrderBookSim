@@ -1,9 +1,9 @@
 // Zero-intelligence noise trader. See docs/DESIGN.md, "Zero-intelligence noise flow".
 import type { AgentId, BookView, Message, Side } from '../engine/types';
 import type { Rng } from '../sim/rng';
-import type { Agent, AgentContext } from './agent';
+import type { Agent, AgentContext, ParamSpec } from './agent';
 
-export interface NoiseParams {
+export type NoiseParams = {
   /** Limit order arrivals per second. */
   limitRate: number;
   /** Market order arrivals per second. */
@@ -17,7 +17,7 @@ export interface NoiseParams {
   maxQty: number;
   /** Starting mid in ticks; also the price anchor while the book is empty. */
   initialMid: number;
-}
+};
 
 export const NOISE_DEFAULTS: Readonly<NoiseParams> = {
   limitRate: 10,
@@ -29,6 +29,14 @@ export const NOISE_DEFAULTS: Readonly<NoiseParams> = {
   initialMid: 10_000,
 };
 
+/** Live sliders. Sizes and initialMid are fixed for a run. */
+export const NOISE_PARAM_SPECS: readonly ParamSpec[] = [
+  { name: 'limitRate', label: 'limit orders / s', min: 0, max: 50, step: 0.5 },
+  { name: 'marketRate', label: 'market orders / s', min: 0, max: 10, step: 0.1 },
+  { name: 'cancelRate', label: 'cancel rate / order / s', min: 0, max: 1, step: 0.01 },
+  { name: 'maxOffset', label: 'max offset (ticks)', min: 1, max: 50, step: 1, integer: true },
+];
+
 /**
  * One agent that produces the whole noise flow. Each wake is one arrival (limit or market,
  * chosen in proportion to the rates, side 50/50). Before the arrival, each of its resting
@@ -37,6 +45,7 @@ export const NOISE_DEFAULTS: Readonly<NoiseParams> = {
  */
 export class NoiseTrader implements Agent {
   readonly name = 'noise';
+  readonly paramSpecs = NOISE_PARAM_SPECS;
   private lastWake: number | null = null;
   private lastTrade: number | null = null;
 

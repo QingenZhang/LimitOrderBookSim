@@ -23,6 +23,12 @@ export function hashLog(log: readonly LogEntry[]): string {
       case 'rejected':
         s = `R|${e.agent}|${e.reason}`;
         break;
+      case 'param':
+        s = `P|${e.agent}|${e.name}|${e.value}`;
+        break;
+      case 'fundamental':
+        s = `F|${e.value}`;
+        break;
     }
     s = `${time}|${s};`;
     for (let i = 0; i < s.length; i++) {

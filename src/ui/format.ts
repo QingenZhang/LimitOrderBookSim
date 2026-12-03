@@ -1,10 +1,11 @@
 // Text for the status line, tape and agent table.
-import type { AgentId, EngineEvent } from '../engine/types';
+import type { AgentId } from '../engine/types';
 import type { IncomingOrder } from '../sim/logBook';
+import type { LogEvent } from '../sim/simulation';
 
 export type AgentNames = (id: AgentId) => string;
 
-export function describeEvent(e: EngineEvent, name: AgentNames): string {
+export function describeEvent(e: LogEvent, name: AgentNames): string {
   switch (e.kind) {
     case 'accepted':
       return `accepted #${e.orderId}: ${name(e.agent)} limit ${e.side} ${e.qty} @ ${e.price}`;
@@ -14,6 +15,10 @@ export function describeEvent(e: EngineEvent, name: AgentNames): string {
       return `cancelled #${e.orderId}: ${name(e.agent)}, ${e.remaining} lots`;
     case 'rejected':
       return `rejected: ${name(e.agent)}, ${e.reason}`;
+    case 'param':
+      return `parameter: ${name(e.agent)} ${e.name} = ${e.value}`;
+    case 'fundamental':
+      return `fundamental value: ${e.value.toFixed(2)}`;
   }
 }
 

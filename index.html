@@ -28,6 +28,13 @@
       td.l, th.l { text-align: left; }
       .buy { color: #3fb27f; }
       .sell { color: #e5534b; }
+      #params { display: flex; flex-wrap: wrap; gap: 8px; padding: 6px 12px; border-bottom: 1px solid #262b33; font-size: 12px; }
+      #params fieldset { border: 1px solid #30363d; border-radius: 4px; padding: 4px 10px 6px; margin: 0; }
+      #params fieldset.off .param { opacity: 0.55; }
+      #params legend { color: #c9d1d9; padding: 0 4px; }
+      #params .param { display: grid; grid-template-columns: 150px 110px 44px; align-items: center; gap: 6px; color: #7d8590; }
+      #params output { color: #c9d1d9; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; text-align: right; }
+      #params summary { cursor: pointer; color: #7d8590; }
       #bottom { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; min-height: 0; }
     </style>
   </head>
@@ -42,10 +49,14 @@
       <button id="reset" title="R">Reset</button>
       <span class="hint">Space play/pause · → step one event · M run to next market order · R reset</span>
     </div>
+    <details id="params-box" open>
+      <summary style="padding: 4px 12px; cursor: pointer; color: #7d8590; font-size: 12px">Agents and parameters: toggles apply at reset, sliders on a running agent apply now and are logged</summary>
+      <div id="params"></div>
+    </details>
     <div id="status"></div>
     <main>
       <section id="ladder-panel"><h2>Depth ladder</h2><canvas id="ladder"></canvas></section>
-      <section><h2>Price: mid and spread (last 60 s)</h2><canvas id="chart"></canvas></section>
+      <section><h2>Price: mid, spread and fundamental (dashed, last 60 s)</h2><canvas id="chart"></canvas></section>
       <div id="bottom">
         <section><h2>Trade tape</h2><div class="scroll"><table id="tape"></table></div></section>
         <section><h2>Agents</h2><div class="scroll"><table id="agents"></table></div></section>

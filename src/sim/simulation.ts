@@ -1,14 +1,35 @@
 // The discrete-event run loop. See docs/DESIGN.md, "Architecture" (tick order) and "Simulation loop".
-import type { Agent, AgentContext } from '../agents/agent';
+import { checkParam, type Agent, type AgentContext, type ParamSpec } from '../agents/agent';
 import { Engine } from '../engine/engine';
 import type { AgentId, BookView, EngineEvent, Message, OrderId, RestingOrder } from '../engine/types';
 import { createRng, deriveSeed, type Rng } from './rng';
 import { Scheduler } from './scheduler';
 
-/** One entry of the event log: an engine event and the simulated time it happened. */
+/** Log events that come from the simulation rather than the engine. See docs/DESIGN.md, "Agents" (phase 4 conventions). */
+export type SimEvent =
+  | { kind: 'param'; agent: AgentId; name: string; value: number }
+  | { kind: 'fundamental'; value: number };
+
+export type LogEvent = EngineEvent | SimEvent;
+
+/** One entry of the event log: an engine or simulation event and the simulated time it happened. */
 export interface LogEntry {
   time: number;
-  event: EngineEvent;
+  event: LogEvent;
+}
+
+export interface FundamentalOptions {
+  /** Starting value in ticks. */
+  initial: number;
+  /** Standard deviation of each one-second step, in ticks. */
+  sigma: number;
+}
+
+export interface AgentInfo {
+  id: AgentId;
+  name: string;
+  informed: boolean;
+  paramSpecs: readonly ParamSpec[];
 }
 
 export interface Account {
@@ -23,10 +44,14 @@ export interface SimulationOptions {
   initialMessages?: Message[];
   /** How many recent trades agents see. Default 100. */
   recentTradeLimit?: number;
+  /** Run a hidden fundamental value (a Gaussian random walk, one step per whole second). */
+  fundamental?: FundamentalOptions;
 }
 
 /** Stream key for agent rngs, so other derived streams cannot collide with agent ids. */
 export const AGENT_STREAM = 0;
+/** Stream key for the fundamental value's random walk. (Stream 1 is set-up; see presets.) */
+export const FUNDAMENTAL_STREAM = 2;
 
 export class Simulation {
   readonly seed: number;
@@ -43,6 +68,11 @@ export class Simulation {
   private readonly recentTradeLimit: number;
   private readonly entries: LogEntry[] = [];
   private time = 0;
+  private readonly fundamentalOptions: FundamentalOptions | undefined;
+  private readonly fundamentalRng: Rng | undefined;
+  private fundamentalValue: number | undefined;
+  /** The next whole second at which the fundamental steps. */
+  private nextFundamentalStep = 1;
 
   constructor(options: SimulationOptions) {
     this.seed = options.seed;
@@ -53,6 +83,12 @@ export class Simulation {
       this.rngs.set(agent.id, createRng(deriveSeed(options.seed, AGENT_STREAM, agent.id)));
       this.accounts.set(agent.id, { cash: 0, inventory: 0 });
       this.open.set(agent.id, new Set());
+    }
+    this.fundamentalOptions = options.fundamental;
+    if (options.fundamental) {
+      this.fundamentalRng = createRng(deriveSeed(options.seed, FUNDAMENTAL_STREAM));
+      this.fundamentalValue = options.fundamental.initial;
+      this.entries.push({ time: 0, event: { kind: 'fundamental', value: this.fundamentalValue } });
     }
     for (const m of options.initialMessages ?? []) this.submit(m);
     for (const agent of options.agents) this.scheduler.push(0, agent.id);
@@ -71,9 +107,38 @@ export class Simulation {
     return this.entries;
   }
 
-  /** Agents in the order they were given, with their names. */
-  agentList(): Array<{ id: AgentId; name: string }> {
-    return [...this.agents.values()].map((a) => ({ id: a.id, name: a.name }));
+  /** The current fundamental value, or undefined if this run has none. */
+  get fundamental(): number | undefined {
+    return this.fundamentalValue;
+  }
+
+  /** The agent's current value for a parameter, or undefined if it has no such parameter. */
+  param(agent: AgentId, name: string): number | undefined {
+    return this.agents.get(agent)?.params?.[name];
+  }
+
+  /**
+   * Change an agent parameter mid-run and log it, so that replays stay exact. The value must
+   * satisfy the agent's spec for it. It takes effect from the agent's next wake.
+   */
+  setParam(agentId: AgentId, name: string, value: number): void {
+    const agent = this.agents.get(agentId);
+    const spec = agent?.paramSpecs?.find((s) => s.name === name);
+    if (!agent?.params || !spec) throw new Error(`agent ${agentId} has no parameter ${name}`);
+    const problem = checkParam(spec, value);
+    if (problem) throw new Error(`parameter ${name} = ${value}: ${problem}`);
+    agent.params[name] = value;
+    this.entries.push({ time: this.time, event: { kind: 'param', agent: agentId, name, value } });
+  }
+
+  /** Agents in the order they were given: name, whether informed, and the parameters that can be changed. */
+  agentList(): AgentInfo[] {
+    return [...this.agents.values()].map((a) => ({
+      id: a.id,
+      name: a.name,
+      informed: a.informed === true,
+      paramSpecs: a.paramSpecs ?? [],
+    }));
   }
 
   account(agent: AgentId): Account {
@@ -100,6 +165,7 @@ export class Simulation {
     const wake = this.scheduler.pop();
     if (!wake) return false;
     const agent = this.agents.get(wake.agentId)!;
+    this.advanceFundamental(wake.time);
     this.time = wake.time;
 
     const ctx: AgentContext = {
@@ -109,6 +175,7 @@ export class Simulation {
       recentTrades: this.trades,
       openOrders: this.openOrders(agent.id),
     };
+    if (agent.informed && this.fundamentalValue !== undefined) ctx.fundamental = this.fundamentalValue;
     const { messages, nextWake } = agent.onWake(ctx);
     if (!(nextWake >= this.time)) {
       throw new Error(`agent ${agent.id} asked to wake at ${nextWake}, before now (${this.time})`);
@@ -132,6 +199,17 @@ export class Simulation {
     while (this.entries.length < target && this.step());
   }
 
+  /** Take every fundamental step at a whole second up to `time`, each logged at its second. */
+  private advanceFundamental(time: number): void {
+    const opts = this.fundamentalOptions;
+    if (!opts || this.fundamentalValue === undefined) return;
+    while (this.nextFundamentalStep <= time) {
+      this.fundamentalValue += opts.sigma * this.fundamentalRng!.normal();
+      this.entries.push({ time: this.nextFundamentalStep, event: { kind: 'fundamental', value: this.fundamentalValue } });
+      this.nextFundamentalStep++;
+    }
+  }
+
   private submit(message: Message): void {
     const events = this.engine.submit(message);
     for (const event of events) {
@@ -141,7 +219,7 @@ export class Simulation {
   }
 
   /** Update open orders, accounts and recent trades, and route fills. */
-  private apply(event: EngineEvent): void {
+  private apply(event: LogEvent): void {
     switch (event.kind) {
       case 'accepted':
         this.owner.set(event.orderId, event.agent);
@@ -164,6 +242,8 @@ export class Simulation {
         break;
       }
       case 'rejected':
+      case 'param':
+      case 'fundamental':
         break;
     }
   }

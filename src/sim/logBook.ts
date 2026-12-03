@@ -57,6 +57,7 @@ export class LogBook implements BookView {
   private current: IncomingOrder | null = null;
   private lastPrice: number | null = null;
   private last: IncomingOrder | null = null;
+  private fundamentalValue: number | null = null;
 
   /** `log` is read live: entries appended later become pending. */
   constructor(
@@ -135,6 +136,11 @@ export class LogBook implements BookView {
 
   get lastTradePrice(): number | null {
     return this.lastPrice;
+  }
+
+  /** The hidden fundamental value as of the cursor, or null if the run has none. */
+  get fundamental(): number | null {
+    return this.fundamentalValue;
   }
 
   bestBid(): number | null {
@@ -226,7 +232,12 @@ export class LogBook implements BookView {
         }
         break;
 
+      case 'fundamental':
+        this.fundamentalValue = e.value;
+        break;
+
       case 'rejected':
+      case 'param':
         break;
     }
   }

@@ -7,6 +7,8 @@ export interface Rng {
   int(min: number, max: number): number;
   /** Exponential with the given rate (mean 1 / rate). Always > 0. */
   exponential(rate: number): number;
+  /** Standard normal (mean 0, standard deviation 1), by Box-Muller. Uses two draws. */
+  normal(): number;
 }
 
 /** mulberry32: a small, fast 32-bit generator. Good enough for simulation, not for cryptography. */
@@ -23,6 +25,7 @@ export function createRng(seed: number): Rng {
     next,
     int: (min, max) => min + Math.floor(next() * (max - min + 1)),
     exponential: (rate) => -Math.log(1 - next()) / rate, // 1 - next() is in (0, 1]
+    normal: () => Math.sqrt(-2 * Math.log(1 - next())) * Math.cos(2 * Math.PI * next()),
   };
 }
 

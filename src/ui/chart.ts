@@ -34,6 +34,10 @@ export class ChartPanel {
         lo = Math.min(lo, p.mid);
         hi = Math.max(hi, p.mid);
       }
+      if (p.fundamental !== null) {
+        lo = Math.min(lo, p.fundamental);
+        hi = Math.max(hi, p.fundamental);
+      }
     }
     ctx.font = '11px ui-monospace, SFMono-Regular, Menlo, monospace';
     if (!Number.isFinite(lo) || !Number.isFinite(hi)) {
@@ -95,6 +99,27 @@ export class ChartPanel {
       ctx.fill();
       i = j;
     }
+
+    // Fundamental value as dashed steps.
+    ctx.strokeStyle = COLORS.fundamental;
+    ctx.lineWidth = 1.25;
+    ctx.setLineDash([5, 4]);
+    ctx.beginPath();
+    let fpen = false;
+    for (let i = 0; i < pts.length; i++) {
+      const f = pts[i]!.fundamental;
+      if (f === null) {
+        fpen = false;
+        continue;
+      }
+      const xa = x(pts[i]!.time);
+      if (fpen) ctx.lineTo(xa, y(f));
+      else ctx.moveTo(xa, y(f));
+      ctx.lineTo(x(pts[i + 1]?.time ?? now), y(f));
+      fpen = true;
+    }
+    ctx.stroke();
+    ctx.setLineDash([]);
 
     // Mid line as steps.
     ctx.strokeStyle = COLORS.mid;

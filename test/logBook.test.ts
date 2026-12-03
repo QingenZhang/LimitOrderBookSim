@@ -4,7 +4,7 @@ import type { Agent } from '../src/agents/agent';
 import { Engine } from '../src/engine/engine';
 import type { BookView, Message, Side } from '../src/engine/types';
 import { LogBook } from '../src/sim/logBook';
-import { noiseSimulation } from '../src/sim/presets';
+import { AGENT_IDS, marketSimulation, noiseSimulation } from '../src/sim/presets';
 import { Simulation, type LogEntry } from '../src/sim/simulation';
 
 /** Feed messages straight to an engine and build a log at time 0. */
@@ -149,6 +149,23 @@ describe('LogBook', () => {
     }
     expectSameBook(view, sim.book);
     expect(view.now).toBe(sim.now);
+  });
+
+  it('matches the engine and the simulation accounts throughout a run with every agent', () => {
+    const sim = marketSimulation(7, { marketMaker: true, momentum: true, informed: true });
+    const view = new LogBook(sim.log);
+    let wakes = 0;
+    while (sim.now < 600 && sim.step()) {
+      while (view.pending > 0) view.advance(1);
+      if (++wakes % 50 === 0) expectSameBook(view, sim.book);
+    }
+    expectSameBook(view, sim.book);
+    expect(view.fundamental).toBe(sim.fundamental);
+    for (const { id } of sim.agentList()) {
+      const { cash, inventory } = view.account(id);
+      expect({ cash, inventory }).toEqual(sim.account(id));
+    }
+    expect(sim.account(AGENT_IDS.informed).inventory).not.toBe(0);
   });
 
   it('agrees with Simulation accounts when two agents trade', () => {

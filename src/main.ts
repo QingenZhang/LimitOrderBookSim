@@ -5,6 +5,7 @@ import type { AgentId } from './engine/types';
 import { ChartPanel } from './ui/chart';
 import { describeEvent, describeIncoming, fmtInt, fmtTime, type AgentNames } from './ui/format';
 import { LadderPanel } from './ui/ladder';
+import { ParamPanel } from './ui/params';
 import { Player } from './ui/player';
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
@@ -24,6 +25,13 @@ for (const s of SPEEDS) speedSel.add(new Option(String(s), String(s), s === 20, 
 const ladder = new LadderPanel($<HTMLCanvasElement>('ladder'));
 const chart = new ChartPanel($<HTMLCanvasElement>('chart'));
 let player = new Player(1);
+const params = new ParamPanel($<HTMLDivElement>('params'), {
+  isRunning: (id) => player.sim.agentList().some((a) => a.id === id),
+  setParam: (id, name, value) => {
+    player.setParam(id, name, value);
+    dirty = true;
+  },
+});
 let playing = false;
 let dirty = true;
 
@@ -31,7 +39,8 @@ let names: AgentNames = () => '';
 function reset(): void {
   const seed = Math.trunc(Number(seedInput.value));
   seedInput.value = String(Number.isFinite(seed) ? seed : 1);
-  player = new Player(Number(seedInput.value));
+  player = new Player(Number(seedInput.value), params.config());
+  params.refresh();
   // Show the seed ladder at once; stepping starts at the first wake-up.
   player.advance(player.view.pending);
   player.touched = [];
@@ -68,7 +77,10 @@ seedInput.onkeydown = (e) => {
   }
 };
 window.addEventListener('keydown', (e) => {
-  if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
+  if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) {
+    if (e.target.type !== 'range' && e.target.type !== 'checkbox') return;
+    if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') return; // arrow keys move the slider
+  }
   if (e.key === ' ') playBtn.click();
   else if (e.key === 'ArrowRight') $<HTMLButtonElement>('step').click();
   else if (e.key === 'm' || e.key === 'M') $<HTMLButtonElement>('next-market').click();
@@ -84,7 +96,8 @@ function renderStatus(): void {
   const lines = [
     `seed ${player.seed}   t = ${fmtTime(v.now)} s   event ${fmtInt(v.cursor)} of ${fmtInt(player.sim.log.length)} logged   ` +
       `bid ${v.bestBid() ?? '-'}  ask ${v.bestAsk() ?? '-'}  spread ${spread()}`,
-    `last event: ${lastEntry ? describeEvent(lastEntry.event, names) : '(none)'}`,
+    `last event: ${lastEntry ? describeEvent(lastEntry.event, names) : '(none)'}` +
+      (v.fundamental === null ? '' : `   fundamental ${v.fundamental.toFixed(2)}`),
   ];
   const taker = v.lastTaker;
   status.innerHTML = '';
