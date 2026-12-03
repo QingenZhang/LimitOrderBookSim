@@ -229,6 +229,32 @@ The simulation tracks cash and inventory per agent from the event log. Agents do
 
 Add them in that order, one at a time, and check each one's effect on the market before adding the next.
 
+**Conventions** (settled before phase 4, where the text above left a choice)
+
+- **Log entries.** `LogEntry.event` is an `EngineEvent` or a simulation event: `{ kind: 'param'; agent; name; value }` for a parameter change, and `{ kind: 'fundamental'; value }` for a step of the hidden value. Both kinds are in the log hash and count toward `runEvents(n)`. The display book ignores `param` entries and records `fundamental` values for the chart overlay. A noise-only run emits neither, so its golden hash is unchanged.
+- **Parameters.** An agent exposes `params` (a flat object of numbers) and `paramSpecs` (`name`, `label`, `min`, `max`, `step`, `integer`). `Simulation.setParam(agent, name, value)` checks the value against the spec, applies it, and logs a `param` entry at the current time. It takes effect from the agent's next wake. The UI changes parameters only through `setParam`, and sliders are built from `paramSpecs`, so a new agent needs no UI code.
+- **Fundamental value.** The simulation owns it, not an agent. It is a Gaussian random walk in ticks, starting at `initialMid`, that steps by `N(0, sigma²)` at every whole second (default `sigma` 1 tick), drawn from RNG stream 2. It is a float and never enters the book. Steps are taken lazily: before a wake-up at time `t`, every step at a whole second up to `t` is taken and logged at that second. The market preset always runs it, so turning the informed trader on or off does not change the fundamental path. `AgentContext.fundamental` is set only for agents with `informed: true`.
+- **Toggles and presets.** Agent toggles apply at reset. `marketSimulation(seed, config)` builds the noise trader plus whichever strategic agents are enabled, with optional parameter overrides. Agent ids are fixed per type (noise 1, market maker 2, momentum 3, informed 4), so enabling one agent never changes another's RNG stream. The noise trader is always on. Sliders are live. `noiseSimulation` stays as it was and keeps the phase 2 golden hash; the market preset gets its own.
+- **Market maker.** Wakes every `requoteInterval` seconds, cancels all its resting orders and quotes again. Its reference price is the mid of the book with its own orders excluded, or the last trade price if that book is not two-sided; with neither it does not quote. It quotes `bid = floor(ref - halfSpread - skew * inventory)` and `ask = ceil(ref + halfSpread - skew * inventory)`, each clamped one tick inside the opposite best of the book without its own orders, so it never takes liquidity. At `|inventory| >= inventoryLimit` it quotes only the side that reduces inventory. It tracks inventory from its own fills.
+- **Momentum.** Its return is the change in ticks from the oldest to the newest of the last `lookback` trades (`lookback` is at most 100, the length of `recentTrades`). If the absolute return is at least `threshold`, it sends a market order of `orderSize` in that direction. It wakes every `wakeInterval` seconds.
+- **Informed.** Wakes at exponential gaps with rate `wakeRate`. If `fundamental - mid >= threshold` it sends a market buy of `orderSize`, if `<= -threshold` a market sell, and nothing while mid is null.
+- **Starting values.** Like the noise rates, these are guesses, not calibrated figures.
+
+| Agent | Parameter | Starting value |
+| --- | --- | --- |
+| Market maker | `halfSpread`, `quoteSize`, `skew` (ticks per lot), `inventoryLimit`, `requoteInterval` | 1, 5, 0.05, 50, 0.5 s |
+| Momentum | `lookback` (trades), `threshold` (ticks), `orderSize`, `wakeInterval` | 20, 3, 5, 1 s |
+| Informed | `threshold` (ticks), `orderSize`, `wakeRate` (per second) | 2, 5, 1 |
+| Fundamental | `sigma` (ticks per step) | 1 |
+
+- **Phase 4 acceptance check.** Each agent is compared with the population it was added to: the maker against noise only, momentum against noise plus maker, informed against noise, maker and momentum. Each comparison runs headless over seeds 1, 2 and 3, and every seed must move the metric in the expected direction:
+
+| Agent | Metric | Expected |
+| --- | --- | --- |
+| Market maker | Quoted spread, time-weighted | Falls |
+| Momentum | Realised volatility | Rises |
+| Informed | Tracking error: time-weighted mean of `abs(mid - fundamental)` | Falls |
+
 ## Visualisation
 
 One page, four panels and a control bar. The render loop reads simulation state once per animation frame and advances the simulation by a number of events set by the speed control.
@@ -271,6 +297,8 @@ Metric collectors subscribe to the event log and never touch the engine. Each on
 | Maker spread capture | Sum over maker fills of the distance between fill price and mid at fill time |
 | Maker adverse selection | Sum over maker fills of the mid move against the fill over a horizon h |
 
+Phase 4 needs a few of these to check its agents, so it builds a minimal `src/metrics` early: quoted spread, realised volatility (standard deviation of mid changes in ticks, sampled every second) and tracking error against the fundamental. Collectors read the display book rebuilt from the log (`src/sim/logBook.ts`), never the engine. Phase 5 adds the rest.
+
 Maker PnL should be close to spread capture minus adverse selection, plus inventory drift. If the two components do not roughly reconcile, the accounting has a bug.
 
 **Starter experiments**
@@ -303,7 +331,7 @@ Six phases, built in order. A phase is finished only when its acceptance criteri
 | 1. Matching engine | `src/engine`, unit tests, property tests, reference model | All invariants hold over at least 1,000 random sequences, and the event stream matches the reference model |
 | 2. Simulation loop | Scheduler, seeded RNG, noise agent, headless runner | A 100,000-event run keeps a two-sided, uncrossed book, and the same seed gives the same event-log hash |
 | 3. Live visualisation | Four panels, play, pause, step, speed, seed and reset | A market order can be single-stepped and seen walking the ladder level by level |
-| 4. Strategic agents | Market maker, then momentum, then informed, each with toggles and sliders | Each agent changes at least one metric in the expected direction when switched on |
+| 4. Strategic agents | Market maker, then momentum, then informed, each with toggles and sliders | Each agent changes at least one metric in the expected direction when switched on (see the phase 4 acceptance check in Agents) |
 | 5. Metrics and experiments | Collectors, impact curve, maker PnL decomposition, multi-seed headless runs | The three starter experiments run from one command and print a comparison table |
 | 6. Stretch | Liquidity shocks, parameter sweeps, event-log replay | Optional. Pick by interest |
 
@@ -339,8 +367,8 @@ Each question has a default, so development is not blocked. Change the default h
 | --- | --- | --- |
 | Self-trade prevention? | Off. An agent can trade with itself | Phase 1 |
 | Do agents see the book with a delay? | No. Zero latency | Phase 2 |
-| How does the fundamental value move? | Gaussian random walk in ticks, one step per second | Phase 4 |
-| Is there an inventory or cash limit per agent? | Maker has an inventory limit. Others are unconstrained | Phase 4 |
-| Are agent parameters editable mid-run? | Yes, via sliders. A change is logged as an event so replays stay exact | Phase 4 |
+| How does the fundamental value move? | Gaussian random walk in ticks, one step per second. Settled: see Agents, phase 4 conventions | Phase 4 |
+| Is there an inventory or cash limit per agent? | Maker has an inventory limit, at which it quotes only the reducing side. Others are unconstrained | Phase 4 |
+| Are agent parameters editable mid-run? | Yes, via sliders. A change is logged as a `param` entry so replays stay exact. Agent toggles apply at reset | Phase 4 |
 | What horizon h for adverse selection? | 5 seconds of simulated time | Phase 5 |
 | Where do headless results go? | CSV in `out/`, one row per seed and configuration | Phase 5 |
