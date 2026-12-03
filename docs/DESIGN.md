@@ -184,6 +184,18 @@ The starting values are guesses to tune in phase 2, not calibrated figures. The 
 
 Seed the book before the first event with a ladder of resting orders on both sides, so early market orders have something to hit.
 
+**Conventions** (settled in phase 2, where the text above left a choice)
+
+- `runEvents(n)` counts event-log entries: it processes whole wake-ups until the log has grown by at least `n`. The phase 2 criterion "a 100,000-event run" means 100,000 log entries.
+- Every agent first wakes at time 0, in the order agents are listed. A `nextWake` of `Infinity` means never wake again; a `nextWake` before `now` is an error.
+- Agents learn their own order ids through `AgentContext.openOrders`, which the simulation fills from the engine on each wake. Agents keep no order bookkeeping.
+- Each log entry is `{ time, event }`, with `time` the wake-up that caused it. Determinism is checked with a 64-bit FNV-1a hash of the log (`src/sim/hash.ts`).
+- RNG streams come from `deriveSeed(seed, stream, ...keys)`: stream 0 is per agent (keyed by agent id), stream 1 is set-up (the seed ladder).
+- The noise flow is one agent. Each wake is one arrival, market with probability `marketRate / (limitRate + marketRate)`, side 50/50, and the next wake is an exponential gap at rate `limitRate + marketRate`. Before the arrival, each of its resting orders is cancelled with probability `1 - exp(-cancelRate * dt)`, where `dt` is the time since its last wake.
+- A noise limit price is `k` ticks behind the opposite best, `k` uniform in 1..`maxOffset`, so a limit order never crosses when it is priced. If the opposite side is empty, the reference is one tick beyond the agent's own side's best; if both are empty, the last trade price, else `initialMid`.
+- The seed ladder is one order per tick from 1 to `maxOffset` ticks either side of `initialMid`, sizes uniform, owned by the noise agent so it decays by cancellation like other noise orders.
+- Tuning result: the starting values above keep the book two-sided with a mean time-weighted spread of about 1.9 ticks over 100,000 events (seeds 1, 2, 3, 7, 2026), so they are kept as the defaults.
+
 ## Agents
 
 Every agent implements one interface. An agent sees the book and its own fills, and returns messages plus the time it wants to wake next.
@@ -194,6 +206,7 @@ interface AgentContext {
   book: BookView;
   rng: Rng;
   recentTrades: ReadonlyArray<{ time: number; price: number; qty: number }>;
+  openOrders: ReadonlyArray<RestingOrder>;  // this agent's resting orders, ascending id
   fundamental?: number;   // only populated for agents flagged as informed
 }
 
