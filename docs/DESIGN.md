@@ -108,7 +108,7 @@ interface RestingOrder {
 type EngineEvent =
   | { kind: 'accepted';  orderId: OrderId; agent: AgentId; side: Side; price: number; qty: number }
   | { kind: 'trade';     price: number; qty: number; aggressor: Side;
-      takerAgent: AgentId; makerAgent: AgentId; makerOrderId: OrderId }
+      takerAgent: AgentId; takerOrderId: OrderId; makerAgent: AgentId; makerOrderId: OrderId }
   | { kind: 'cancelled'; orderId: OrderId; agent: AgentId; remaining: number }
   | { kind: 'rejected';  agent: AgentId; reason: string };
 
@@ -149,6 +149,15 @@ The engine exposes one method, `submit(message): EngineEvent[]`, plus a read-onl
 - Cancel of an unknown, already filled or foreign order: reject.
 - Market order against an empty side: emit one `cancelled` event for the full quantity.
 - Self-trade: allowed in v1. See Open questions.
+
+**Conventions** (settled in phase 1, where the rules above left a choice)
+
+- Every valid limit or market order gets a new `OrderId`, and `seq` equals that id. Rejected messages consume no id.
+- A limit order emits `accepted` first, then its trades. A remainder rests silently.
+- A market order emits no `accepted` event, since it has no price. It emits its trades, then one `cancelled` event for any remainder.
+- `trade` carries `takerOrderId` as well as `makerOrderId`, so the simulation can route `onFill` to the taker by order id.
+- Reject reasons are fixed strings (`invalid qty`, `invalid price`, `unknown order`, `not owner`), so two engines can be compared event for event. Quantity is checked before price. A filled, cancelled or market order id counts as unknown.
+- For tests and debugging, the engine also exposes `levels(side)` (every level with its queue, best first) and `getOrder(id)`. Both return copies.
 
 ## Simulation loop
 
