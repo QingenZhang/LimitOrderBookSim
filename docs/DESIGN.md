@@ -248,6 +248,14 @@ One page, four panels and a control bar. The render loop reads simulation state 
 
 Single-step is the main debugging tool for phase 4, so build it in phase 3 and keep it working.
 
+**Conventions** (settled in phase 3, where the text above left a choice)
+
+- The engine fills a whole message in one `submit`, so a wake-up is too coarse to watch a market order walk the book. The UI therefore shows a display book rebuilt from the event log (`src/sim/logBook.ts`) with a cursor, and single-step advances one log entry: one `trade` is one maker fill. When the cursor catches up with the log, the UI runs the next wake-up. `Simulation.step()` is still one wake-up, and the UI never changes what the simulation does: the log matches a headless run with the same seed.
+- In the display book, a limit order that crosses is held as the incoming order while its trades replay, and its remainder rests after its last trade, so the view is never crossed. A market order appears with its first trade and ends with its last trade or its `cancelled` remainder. Whether the next entry still belongs to the incoming order is read from the log itself.
+- Panels, the trade tape and the agent table all read the display book, so they agree with the cursor rather than the engine. Mid is the engine's `(bid + ask) / 2`, which can be a half tick.
+- Extra controls for stepping: "Next market order" runs to just before the first fill of the next market order, and the last entry's levels stay highlighted while paused. Keys: space play/pause, right arrow step, M next market order, R reset.
+- Agent toggles and parameter sliders are phase 4, as in Milestones.
+
 ## Metrics and experiments
 
 Metric collectors subscribe to the event log and never touch the engine. Each one is a small class with `onEvent` and a `snapshot` method.
@@ -333,6 +341,6 @@ Each question has a default, so development is not blocked. Change the default h
 | Do agents see the book with a delay? | No. Zero latency | Phase 2 |
 | How does the fundamental value move? | Gaussian random walk in ticks, one step per second | Phase 4 |
 | Is there an inventory or cash limit per agent? | Maker has an inventory limit. Others are unconstrained | Phase 4 |
-| Are agent parameters editable mid-run? | Yes, via sliders. A change is logged as an event so replays stay exact | Phase 3 |
+| Are agent parameters editable mid-run? | Yes, via sliders. A change is logged as an event so replays stay exact | Phase 4 |
 | What horizon h for adverse selection? | 5 seconds of simulated time | Phase 5 |
 | Where do headless results go? | CSV in `out/`, one row per seed and configuration | Phase 5 |
