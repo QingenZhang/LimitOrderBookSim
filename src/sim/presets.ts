@@ -4,14 +4,15 @@ import { MARKET_MAKER_DEFAULTS, MarketMaker, type MarketMakerParams } from '../a
 import { MOMENTUM_DEFAULTS, MomentumTrader, type MomentumParams } from '../agents/momentum';
 import { NOISE_DEFAULTS, NoiseTrader, noiseLadder, type NoiseParams } from '../agents/noise';
 import type { Agent } from '../agents/agent';
+import { SHOCK_AGENT_ID, ShockAccount } from '../agents/shock';
 import { createRng, deriveSeed } from './rng';
-import { Simulation } from './simulation';
+import { Simulation, type Shock } from './simulation';
 
 /** Stream key for set-up randomness (the seed ladder), separate from agent streams. */
 export const SETUP_STREAM = 1;
 
 /** Fixed per type, so enabling one agent never changes another's rng stream. */
-export const AGENT_IDS = { noise: 1, marketMaker: 2, momentum: 3, informed: 4 } as const;
+export const AGENT_IDS = { noise: 1, marketMaker: 2, momentum: 3, informed: 4, shock: SHOCK_AGENT_ID } as const;
 export const NOISE_AGENT_ID = AGENT_IDS.noise;
 
 /** Standard deviation of each one-second step of the fundamental, in ticks. */
@@ -39,6 +40,8 @@ export interface MarketConfig {
   informedParams?: Partial<InformedParams>;
   /** Fundamental step size in ticks. Default FUNDAMENTAL_SIGMA. */
   sigma?: number;
+  /** Scheduled liquidity shocks. See docs/DESIGN.md, "Liquidity shocks (phase 6)". */
+  shocks?: readonly Shock[];
 }
 
 export type AgentKind = 'marketMaker' | 'momentum' | 'informed';
@@ -59,10 +62,30 @@ export function marketSimulation(seed: number, config: MarketConfig = {}): Simul
   if (config.informed) {
     agents.push(new InformedTrader(AGENT_IDS.informed, { ...INFORMED_DEFAULTS, ...config.informedParams }));
   }
+  // Always present and listed last: it adds no log entries, so runs without shocks are unchanged.
+  agents.push(new ShockAccount(AGENT_IDS.shock));
   return new Simulation({
     seed,
     agents,
     initialMessages: noiseLadder(AGENT_IDS.noise, noise, createRng(deriveSeed(seed, SETUP_STREAM))),
     fundamental: { initial: noise.initialMid, sigma: config.sigma ?? FUNDAMENTAL_SIGMA },
+    shocks: config.shocks ?? [],
   });
+}
+
+/** The standard drought: noise limitRate and (optionally) the maker withdraw at `time` for `length` seconds. */
+export const DROUGHT = { length: 30, limitRate: 1 } as const;
+
+export function droughtShocks(
+  time: number,
+  opts: { length?: number; maker?: boolean; limitRate?: number } = {},
+): Shock[] {
+  const end = time + (opts.length ?? DROUGHT.length);
+  const maker = opts.maker ?? true;
+  const restore = opts.limitRate ?? NOISE_DEFAULTS.limitRate;
+  const at = (t: number, active: number, limitRate: number): Shock[] => [
+    ...(maker ? [{ time: t, kind: 'param' as const, agent: AGENT_IDS.marketMaker, name: 'active', value: active }] : []),
+    { time: t, kind: 'param', agent: AGENT_IDS.noise, name: 'limitRate', value: limitRate },
+  ];
+  return [...at(time, 0, DROUGHT.limitRate), ...at(end, 1, restore)];
 }

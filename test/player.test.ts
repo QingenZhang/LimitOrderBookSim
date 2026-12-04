@@ -77,13 +77,13 @@ describe('Player', () => {
 
   it('lists agents with names and parameter specs, and resets with a new population', () => {
     const p = new Player(1);
-    expect(p.sim.agentList().map((a) => [a.id, a.name])).toEqual([[1, 'noise']]);
+    expect(p.sim.agentList().map((a) => [a.id, a.name])).toEqual([[1, 'noise'], [5, 'shock']]);
     expect(p.sim.agentList()[0]!.paramSpecs.map((s) => s.name)).toContain('limitRate');
     p.reset(1, { marketMaker: true, informed: true });
-    expect(p.sim.agentList().map((a) => a.name)).toEqual(['noise', 'market maker', 'informed']);
+    expect(p.sim.agentList().map((a) => a.name)).toEqual(['noise', 'market maker', 'informed', 'shock']);
     expect(p.config).toEqual({ marketMaker: true, informed: true });
     p.reset(2); // keeps the population
-    expect(p.sim.agentList()).toHaveLength(3);
+    expect(p.sim.agentList()).toHaveLength(4);
   });
 
   it('applies a parameter change through the simulation log, and a run with it replays exactly', () => {
