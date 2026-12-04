@@ -1,8 +1,9 @@
 // Playback controller for the UI: owns a simulation and the display book rebuilt from its log.
 // No DOM, so it runs under tests. See docs/DESIGN.md, "Visualisation" (phase 3 conventions).
 import { LogBook } from '../sim/logBook';
-import { marketSimulation, type MarketConfig } from '../sim/presets';
-import type { LogEntry, Simulation } from '../sim/simulation';
+import { AGENT_IDS, marketSimulation, type MarketConfig } from '../sim/presets';
+import type { LogEntry, ShockNow, Simulation } from '../sim/simulation';
+import type { OrderId } from '../engine/types';
 
 /** Best bid, best ask, mid and fundamental value of the display book at one simulated time. */
 export interface SeriesPoint {
@@ -19,6 +20,9 @@ export class Player {
   series: SeriesPoint[] = [];
   /** Levels changed by the most recent step or advance, as `side:price`. */
   touched: string[] = [];
+  /** Times of market orders from the shock account shown so far, one per order: the chart's sweep markers. */
+  sweeps: number[] = [];
+  private readonly sweepOrders = new Set<OrderId>();
 
   /** Which agents run. Toggles apply at reset; see docs/DESIGN.md, "Agents" (phase 4 conventions). */
   config: MarketConfig;
@@ -43,6 +47,16 @@ export class Player {
     this.view = new LogBook(this.sim.log);
     this.series = [];
     this.touched = [];
+    this.sweeps = [];
+    this.sweepOrders.clear();
+  }
+
+  /**
+   * Fire a shock now, through the simulation, which logs it. Like `setParam`, it lands at the
+   * simulation's time, which may be up to one wake-up ahead of the view.
+   */
+  shockNow(shock: ShockNow): void {
+    this.sim.shockNow(shock);
   }
 
   /**
@@ -87,9 +101,19 @@ export class Player {
 
   private play(n: number): LogEntry[] {
     const out = this.view.advance(n);
-    for (const entry of out) this.record(entry.time);
+    for (const entry of out) {
+      this.record(entry.time);
+      this.noteSweep(entry);
+    }
     this.touched = this.view.drainTouched();
     return out;
+  }
+
+  private noteSweep({ time, event: e }: LogEntry): void {
+    const id = e.kind === 'trade' && e.takerAgent === AGENT_IDS.shock ? e.takerOrderId : e.kind === 'cancelled' && e.agent === AGENT_IDS.shock ? e.orderId : null;
+    if (id === null || this.sweepOrders.has(id)) return;
+    this.sweepOrders.add(id);
+    this.sweeps.push(time);
   }
 
   private record(time: number): void {

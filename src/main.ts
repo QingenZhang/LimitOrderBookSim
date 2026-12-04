@@ -7,6 +7,9 @@ import { ChartPanel } from './ui/chart';
 import { describeEvent, describeIncoming, fmtInt, fmtTime, type AgentNames } from './ui/format';
 import { LadderPanel } from './ui/ladder';
 import { ParamPanel } from './ui/params';
+import { ShockPanel } from './ui/shockPanel';
+import { AGENT_IDS } from './sim/presets';
+import type { ChartMarker } from './ui/chart';
 import { Player } from './ui/player';
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
@@ -33,22 +36,42 @@ const params = new ParamPanel($<HTMLDivElement>('params'), {
     dirty = true;
   },
 });
+const shocks = new ShockPanel($<HTMLDivElement>('params'), {
+  config: () => params.config(),
+  shockNow: (shock) => {
+    player.shockNow(shock);
+    dirty = true;
+  },
+});
 let playing = false;
 let dirty = true;
 
 let names: AgentNames = () => '';
-function reset(): void {
+/** Start a new run from the toggles, sliders and shock list. Refused (returns false) if a shock row is invalid. */
+function reset(): boolean {
+  const config = params.config();
+  const scheduled = shocks.shocksForReset(config);
+  if (scheduled === null) return false;
   const seed = Math.trunc(Number(seedInput.value));
   seedInput.value = String(Number.isFinite(seed) ? seed : 1);
-  player = new Player(Number(seedInput.value), params.config());
+  player = new Player(Number(seedInput.value), { ...config, shocks: scheduled });
   params.refresh();
   // Show the seed ladder at once; stepping starts at the first wake-up.
   player.advance(player.view.pending);
   player.touched = [];
   const known = new Map<AgentId, string>(player.sim.agentList().map((a) => [a.id, a.name]));
+  known.set(AGENT_IDS.shock, 'shock');
   names = (id) => `${known.get(id) ?? 'agent'}#${id}`;
   ladder.reset();
   dirty = true;
+  return true;
+}
+
+/** Sweep markers from the log, and dashed markers for this run's scheduled param shocks. */
+function markers(): ChartMarker[] {
+  const out: ChartMarker[] = player.sweeps.map((time) => ({ time, kind: 'sweep' }));
+  for (const s of player.config.shocks ?? []) if (s.kind === 'param') out.push({ time: s.time, kind: 'param' });
+  return out;
 }
 
 function setPlaying(on: boolean): void {
@@ -152,7 +175,8 @@ function frame(): void {
   }
   if (dirty) {
     ladder.render(player.view, player.touched);
-    chart.render(player.series, player.view.now);
+    chart.render(player.series, player.view.now, markers());
+    shocks.update(player.view.now);
     renderStatus();
     renderTape();
     renderAgents();

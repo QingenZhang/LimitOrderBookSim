@@ -107,4 +107,17 @@ describe('Player', () => {
     expect(p.series.at(-1)!.fundamental).toBe(p.view.fundamental);
     expect(p.view.fundamental).not.toBeNull();
   });
+  it('records one sweep marker per shock-account market order, scheduled or from shockNow', () => {
+    const p = new Player(2, { marketMaker: true, shocks: [{ time: 20, kind: 'sweep', side: 'sell', qty: 30 }] });
+    while (p.view.now < 25) p.advance(100);
+    expect(p.sweeps).toEqual([20]);
+    p.shockNow({ kind: 'sweep', side: 'buy', qty: 15 });
+    const at = p.sim.now;
+    p.advance(p.view.pending + 1);
+    expect(p.sweeps).toEqual([20, at]);
+    const log = p.sim.log.filter((e) => e.event.kind === 'trade' && e.event.takerAgent === AGENT_IDS.shock);
+    expect(new Set(log.map((e) => e.time))).toEqual(new Set([20, at]));
+    p.reset(2);
+    expect(p.sweeps).toEqual([]);
+  });
 });
