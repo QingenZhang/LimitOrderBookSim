@@ -364,6 +364,7 @@ type Shock =
 - `SimulationOptions.shocks` takes a list of shocks. The constructor checks each one and throws on a bad one: `time` finite and `>= 0`, `qty` a positive integer, the agent and parameter exist and the value passes its spec. Shocks are applied in time order. Shocks with the same time are applied in list order.
 - Shocks are applied lazily, like fundamental steps. Before a wake-up at time `t`, every pending fundamental step and shock with time `<= t` is applied in time order, with a fundamental step first when the two share a time. A shock is applied with the simulation time set to the shock's time, so its log entries carry that time. The wake-up then runs at `t` and sees the book after the shock. A shock after the last wake-up never fires. In the market preset the noise trader always wakes again, so this does not happen in practice.
 - `Simulation.shockNow(shock)` takes a shock without `time`. It applies the shock immediately at `now`, through the same code as a scheduled shock. The UI uses it.
+- **Off by default.** With no shock list and no "Sweep now" click, a run has no shocks and is the same as before phase 6, down to its golden hash. The shock settings below (script flags, the `npm run sim` flag and the UI shock list) all default to no shocks, except `npm run shocks`, whose experiments are made of shocks.
 - RNG stream 3 is reserved for shock randomness, such as randomly timed shocks. Phase 6a uses none.
 
 **Shock account**
@@ -402,7 +403,7 @@ type Shock =
 
 **Experiments**
 
-`npm run shocks` (`scripts/shocks.ts`) runs each arm over seeds 1, 2 and 3 with the shock at `T = 600` s, which is long after the seed ladder has decayed. Each run lasts 780 s, enough for the 120 s response window plus the 5 s adverse-selection horizon. All sweeps are sell sweeps. The script prints one row per experiment, arm and seed. It writes the scalar metrics to `out/shocks.csv` (one row per experiment, arm and seed) and the seed-averaged event-study curves to `out/shock_curves.csv` (one row per experiment, arm and offset).
+`npm run shocks` (`scripts/shocks.ts`) runs each arm over seeds 1, 2 and 3 with the shock at `T = 600` s, which is long after the seed ladder has decayed. Each run lasts `T + 180` s (780 s by default), enough for the 120 s response window plus the 5 s adverse-selection horizon. All sweeps are sell sweeps. The script prints one row per experiment, arm and seed. It writes the scalar metrics to `out/shocks.csv` (one row per experiment, arm and seed) and the seed-averaged event-study curves to `out/shock_curves.csv` (one row per experiment, arm and offset).
 
 | Experiment | Base | Variant | Expected |
 | --- | --- | --- | --- |
@@ -410,17 +411,36 @@ type Shock =
 | Drought vs sweep | Noise and maker, 100-lot sweep | Noise and maker, standard drought, no sweep | Spread excess rises, peak absolute move rises |
 | Sweep size | Noise and maker, sweep of 25, 50, 100, 200 lots | — | Reported. Peak impact per lot is expected to fall as size grows |
 
+- **Flags.** `npm run shocks -- [--seeds 1,2,3] [--time 600] [--qty 100] [--drought-length 30] [--sizes 25,50,100,200]`, parsed in the same way as `npm run agents`. The defaults are the values above.
+  - `--time` sets `T` for every experiment and must be at least 60, so the baseline window fits. Values under 300 print a warning that the seed ladder may not have decayed.
+  - `--qty` is the sweep size in the absorber and drought-vs-sweep experiments. `--sizes` is the list for the sweep-size experiment. `--drought-length` is `D`.
+  - Every metric window stays as specified, relative to `T`.
+  - The printed header and both CSVs record the settings used. The acceptance check runs with whatever flags are given, but phase 6a acceptance means the default run.
 - **Acceptance.** Phase 6a is done when `npm run shocks` runs all three experiments, prints the table, writes both CSVs, and the maker lowers the peak spread on seeds 1, 2 and 3. The script exits non-zero only if that check fails. The other expectations are printed with a count of seeds that moved as expected and, as in phase 5, an unexpected result is a finding.
 - **First look**, from throwaway scripts run while writing this spec. These are not acceptance results.
   - **Maker as absorber** (seeds 1 to 8). With the maker on, the peak spread fell on every seed at 100 and 200 lots and on 7 of 8 at 50 lots. The depth and spread half-lives showed no consistent direction. The maker caps how far the spread blows out, but its 5-lot quotes do not refill the book faster, so "faster recovery" is not an expectation.
   - **Drought vs sweep** (seeds 1 to 6, using maker `quoteSize` 1 in place of `active` 0). The drought gave about four times the spread excess of the sweep and a larger peak absolute move on every seed. A drought lets the mid wander through a thin book for 30 s, which moves it further than a single sweep does.
+
+**One-off headless runs**
+
+`npm run sim` takes a repeatable `--shock` flag:
+
+- `--shock 600:sweep:sell:100` gives a sweep: time, `sweep`, side, quantity.
+- `--shock 600:param:mm:active:0` gives a param shock: time, `param`, agent, parameter, value. The agent is named as in `--agents` (`noise`, `mm`, `momentum`, `informed`).
+- `--drought 600` adds the four param shocks of a standard drought at that time. `--drought 600:45` sets its length to 45 s.
+- Any `--shock` or `--drought` switches to the market preset, even without `--agents`, since the noise-only preset has no shock account. A noise-only run without these flags keeps its phase 2 hashes. A param shock for an agent that is not enabled, or one that fails the parameter's spec, is an error before the run starts.
+- A new `--seconds N` flag runs to simulated time `N` instead of a log length. With shocks and neither `--seconds` nor `--events`, the run lasts until the last shock time plus 180 s. With `--events`, any shock that did not fire is reported as such.
+- Besides the usual summary, the output has one row per seed and distinct shock time with the shock-response metrics. The direction comes from the sweeps at that time if they all share a side, and is null otherwise.
 
 **UI**
 
 - A Shock box sits next to the agent boxes, with a side selector, a quantity input (1 to 500) and a "Sweep now" button that calls `shockNow`. The sweep lands at the simulation's `now`, which can be slightly ahead of the display cursor. It appears when the cursor reaches it.
 - A withdrawal from the UI uses the existing sliders: maker `active` and noise `limitRate`. These are ordinary logged `param` changes.
 - The price chart draws a vertical marker at the time of each market order from the shock account.
-- As with sliders, shocks fired from the UI are in that run's log, and reset does not repeat them.
+- **Shock list.** The Shock box also holds a list of scheduled shocks. Each row has a time and a kind. A sweep row has a side and quantity. A param row has an agent (any agent type, enabled or not), a parameter picked from its `paramSpecs`, and a value checked against that spec. Rows can be added, edited and removed. "Add drought" adds the standard drought's rows at a chosen time and length; if the maker is toggled off, only the noise rows are added. The list starts empty.
+- The list applies at reset, like toggles: reset passes it to `marketSimulation` as `MarketConfig.shocks`, and it is kept for the next reset like slider values. Editing it mid-run does not change the current run. If a row names an agent that is toggled off, reset is refused with a message naming the row. So the same seed, settings and list replay the same run.
+- While a run plays, each row shows whether it is pending or has fired. The price chart draws a dashed marker at each scheduled param shock's time; sweeps get the solid marker above.
+- "Sweep now" clicks and slider drags are not scheduled shocks. They are in that run's log, but reset does not repeat them, and a rerun of the seed will not contain them. To make a shock repeatable, add it to the list.
 
 **Phase 6b sketch: circuit breaker (settle before building)**
 
@@ -495,4 +515,5 @@ Each question has a default, so development is not blocked. Change the default h
 | How are shocks introduced? | Sweeps are market orders from a shock account (agent 5). Withdrawals are scheduled `param` changes. Runs without shocks keep their golden hashes. Settled: see Liquidity shocks | Phase 6 |
 | Can the UI trigger a shock? | Yes, through `shockNow`, which logs it like a scheduled shock. Stream 3 is reserved for random shock timing | Phase 6 |
 | What is the pre-shock baseline? | The 60 s before the shock, with the shock at 600 s | Phase 6 |
+| What shock settings are there? | Off by default. `npm run shocks` takes flags with the spec values as defaults, `npm run sim` takes `--shock`, `--drought` and `--seconds`, and the UI has a shock list that applies at reset. Settled: see Liquidity shocks | Phase 6 |
 | What is the phase 6a acceptance criterion? | The maker lowers the peak spread after a 100-lot sweep on seeds 1, 2 and 3. Recovery speed is reported, not required, because a first look showed no consistent effect | Phase 6 |
