@@ -420,6 +420,11 @@ type Shock =
 - **First look**, from throwaway scripts run while writing this spec. These are not acceptance results.
   - **Maker as absorber** (seeds 1 to 8). With the maker on, the peak spread fell on every seed at 100 and 200 lots and on 7 of 8 at 50 lots. The depth and spread half-lives showed no consistent direction. The maker caps how far the spread blows out, but its 5-lot quotes do not refill the book faster, so "faster recovery" is not an expectation.
   - **Drought vs sweep** (seeds 1 to 6, using maker `quoteSize` 1 in place of `active` 0). The drought gave about four times the spread excess of the sweep and a larger peak absolute move on every seed. A drought lets the mid wander through a thin book for 30 s, which moves it further than a single sweep does.
+- **Phase 6a result** (`npm run shocks` with default flags, seeds 1, 2 and 3).
+  - **Maker as absorber.** The maker lowered the peak spread on every seed, from 10, 10 and 11 ticks to 3, 3 and 6. Acceptance passes.
+  - **Drought vs sweep.** The spread excess rose on every seed, from 9 to 16 tick-seconds after the sweep to 129 to 279 after the drought, and the peak absolute move rose on every seed (from 4.5 to 13.5 ticks to 14.5 to 16). With `active` 0 the maker is gone entirely, so the drought is much harsher than the first look's 1-lot stand-in.
+  - **Sweep size.** The mean peak impact grew from 3.3 ticks at 25 lots to 15 ticks at 200 lots, so impact per lot fell from 0.13 to 0.075, as expected. Recovery half-lives showed no clear trend with size.
+  - The maker window decomposition residual is exactly zero on every run.
 
 **One-off headless runs**
 
@@ -441,6 +446,14 @@ type Shock =
 - The list applies at reset, like toggles: reset passes it to `marketSimulation` as `MarketConfig.shocks`, and it is kept for the next reset like slider values. Editing it mid-run does not change the current run. If a row names an agent that is toggled off, reset is refused with a message naming the row. So the same seed, settings and list replay the same run.
 - While a run plays, each row shows whether it is pending or has fired. The price chart draws a dashed marker at each scheduled param shock's time; sweeps get the solid marker above.
 - "Sweep now" clicks and slider drags are not scheduled shocks. They are in that run's log, but reset does not repeat them, and a rerun of the seed will not contain them. To make a shock repeatable, add it to the list.
+
+**Conventions** (settled in phase 6a, where the text above left a choice)
+
+- **Shocks after the last wake-up.** `runUntil(t)` processes wake-ups only, so a shock at a time after the last wake-up up to `t` stays pending until the next `step`, as fundamental steps do. `Simulation.pendingShocks()` lists the shocks not yet applied.
+- **Depth while one-sided.** Depth is null when mid is null, and smoothing skips nulls, so the depth trough and depth half-life only see two-sided samples. When a sweep empties a side, one-sided time is the measure of that, not the depth trough.
+- **`npm run sim` with shocks.** `--seconds` wins over `--events` if both are given. A shock-response row is printed for every `--shock` time and for each `--drought` at its start only, since the restore is part of the drought rather than a shock of its own. A one-sided book after a wake-up is reported as a note, not a failure, when shocks are scheduled, because a sweep can empty a side on purpose. Without shock flags the runner and its hashes are as before.
+- **Shock CSVs.** A one-sided peak spread is written as `inf`. `out/shocks.csv` also has the baselines and the maker window columns (`makerFills` to `makerCarryRevaluation`). `out/shock_curves.csv` has one row per experiment, arm and offset with the seed list, and mean spread, depth and move over the seeds where each is defined.
+- **UI details.** The Shock box is built after the agent boxes in the same panel. A row edited after reset shows `next reset` until the following reset. Param shocks and Sweep now do not move the sliders: a slider shows the starting value for the next run, as before. The agent table names agent 5 `shock`.
 
 **Phase 6b sketch: circuit breaker (settle before building)**
 
@@ -473,7 +486,7 @@ Six phases, built in order. A phase is finished only when its acceptance criteri
 | 3. Live visualisation | Four panels, play, pause, step, speed, seed and reset | A market order can be single-stepped and seen walking the ladder level by level |
 | 4. Strategic agents | Market maker, then momentum, then informed, each with toggles and sliders | Each agent changes at least one metric in the expected direction when switched on (see the phase 4 acceptance check in Agents) |
 | 5. Metrics and experiments | Collectors, impact curve, maker PnL decomposition, multi-seed headless runs | The three starter experiments run from one command and print a comparison table |
-| 6. Stretch | Liquidity shocks, parameter sweeps, event-log replay | Optional. Pick by interest. Liquidity shocks: see the phase 6a acceptance in Liquidity shocks |
+| 6. Stretch | Liquidity shocks, parameter sweeps, event-log replay | Optional. Pick by interest. Liquidity shocks: see the phase 6a acceptance in Liquidity shocks (6a done) |
 
 Phases 1 and 2 have no UI. Resist drawing anything until the phase 2 criteria pass.
 
