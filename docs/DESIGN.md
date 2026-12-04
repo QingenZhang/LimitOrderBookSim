@@ -52,6 +52,7 @@ lob-sim/
       marketMaker.ts
       momentum.ts
       informed.ts
+      shock.ts            shock account (phase 6)
     metrics/              collectors that consume the event stream
     ui/                   canvas panels and controls
     main.ts               browser entry
@@ -343,6 +344,91 @@ Each experiment should run headless across several seeds, since one seed proves 
 - **Headless only.** Phase 5 adds no UI. Its metrics are read from the table and the CSV.
 - **Phase 5 result.** Over seeds 1, 2 and 3 the maker narrows the quoted spread, a faster informed trader raises the maker's adverse selection and lowers its PnL, and momentum raises realised volatility, on every seed. Momentum *lowers* excess kurtosis on every seed (about 3.8 to 2.6 on average). In absolute terms the tails do get fatter: one-second moves of 3 ticks or more are about twice as common (0.3% to 0.7% of samples). But the share of zero changes falls from about 52% to 46%, so the variance grows faster than the tails, and the share of moves beyond 4 standard deviations stays flat or falls. Excess kurtosis measures tails relative to the variance, so it falls. "Fatter return tails" holds in ticks but not relative to volatility. That is recorded as a finding, not tuned away. The maker PnL residual is exactly zero on every run.
 
+## Liquidity shocks (phase 6)
+
+Phase 6 is optional. This section specifies the liquidity-shock option. Parameter sweeps and event-log replay are not specified yet.
+
+A liquidity shock either asks the book to absorb a burst of flow or removes its supply of liquidity. The questions are how far the book breaks and how it heals: how wide the spread gets, how much depth is lost, how long both take to come back, how much of the mid move is permanent, and what the shock costs the maker.
+
+Phase 6a builds two shocks, a sweep and a withdrawal, plus a shock-response collector and three experiments. Phase 6b adds a maker circuit breaker to study shocks that the market amplifies. 6b is sketched at the end and must be settled here before it is built.
+
+**Shock schedule**
+
+```ts
+type Shock =
+  | { time: number; kind: 'sweep'; side: Side; qty: number }
+  | { time: number; kind: 'param'; agent: AgentId; name: string; value: number };
+```
+
+- A sweep is one market order of `qty` lots sent by the shock account (below). A param shock is a parameter change, made through the same path as `setParam` and logged as an ordinary `param` entry.
+- `SimulationOptions.shocks` takes a list of shocks. The constructor checks each one and throws on a bad one: `time` finite and `>= 0`, `qty` a positive integer, the agent and parameter exist and the value passes its spec. Shocks are applied in time order. Shocks with the same time are applied in list order.
+- Shocks are applied lazily, like fundamental steps. Before a wake-up at time `t`, every pending fundamental step and shock with time `<= t` is applied in time order, with a fundamental step first when the two share a time. A shock is applied with the simulation time set to the shock's time, so its log entries carry that time. The wake-up then runs at `t` and sees the book after the shock. A shock after the last wake-up never fires. In the market preset the noise trader always wakes again, so this does not happen in practice.
+- `Simulation.shockNow(shock)` takes a shock without `time`. It applies the shock immediately at `now`, through the same code as a scheduled shock. The UI uses it.
+- RNG stream 3 is reserved for shock randomness, such as randomly timed shocks. Phase 6a uses none.
+
+**Shock account**
+
+- Agent id 5 (`AGENT_IDS.shock`) is a `ShockAccount` named `shock`. It sends no messages and returns `nextWake: Infinity` at its first wake. Sweeps are sent in its name, so their fills go through the ledger and appear in the agent table like any other agent's.
+- The market preset always includes it, listed last, the same way the fundamental always runs. It adds no log entries and its first wake-up comes after all the others at time 0, so the market preset's golden hash must not change. A test asserts this. `noiseSimulation` does not include it.
+- It is not a strategic agent: it has no toggle and no parameters.
+- `MarketConfig.shocks` passes a shock list through to the simulation.
+
+**Withdrawal**
+
+- The market maker gains a parameter `active` (integer, 0 to 1, default 1). While it is 0, the maker still wakes every `requoteInterval`, cancels its resting quotes and sends no new ones. With the default of 1 nothing changes, so no golden hash moves.
+- A withdrawal is a pair of param shocks: one at `T` that removes liquidity, and one at `T + D` that restores it. The standard withdrawal ("drought") sets maker `active` to 0 and noise `limitRate` to 1 at `T`, and sets them back to 1 and 10 at `T + 30`.
+- A change to `limitRate` takes effect from the noise trader's next wake. The gap to that wake was already drawn at the old rate, so the change takes hold after one gap. That is accepted.
+
+**Shock response collector**
+
+`new ShockResponse(T, direction)` describes one shock at time `T`. `direction` is +1 for a buy sweep, -1 for a sell sweep, and null for a shock with no direction. It reads the display book like every other collector.
+
+- **Samples.** The book is sampled every 0.1 s from `T - 60` to `T + 120`. A sample at time `g` is the state after every entry with time `<= g`, as for volatility sampling, so the sample at `T` includes the shock. A sample records the spread (null if the book is one-sided), depth (bid plus ask quantity within `k = 5` ticks of mid, as in the Depth metric, null if mid is null) and the mark.
+- **Baselines.** The baseline spread and depth are the means of the non-null samples before `T`. `m0` is the mark after every entry with time `< T`.
+- **Smoothing.** Recovery is measured on a 1 s rolling mean: the mean of the non-null values among the 10 samples ending at `g`, or null if all 10 are null.
+- **Peak spread.** The maximum raw spread over samples in `[T, T + 5)`. If any of those samples is one-sided, the peak is reported as one-sided and compares as infinite.
+- **Spread excess.** The sum over samples in `[T, T + 30)` of `0.1 * max(0, spread - baseline)`, in tick-seconds. One-sided samples are skipped.
+- **One-sided time.** Seconds in `[T, T + 120]` with a one-sided book (0.1 per sample).
+- **Depth trough.** The minimum smoothed depth over `[T, T + 5)`, divided by the baseline depth.
+- **Recovery half-lives.**
+  - Spread: let `gmax` be the first sample in `[T, T + 5)` where the smoothed spread reaches its maximum `smax`. The half-life is the first `g >= gmax` where the smoothed spread is `<= baseline + 0.5 * (smax - baseline)`, minus `T`.
+  - Depth: the same, from the smoothed trough up to `trough + 0.5 * (baseline - trough)`.
+  - A half-life is null if there is no gap (`smax <= baseline`, or a trough `>= baseline`) or if the threshold is not reached by `T + 120`. Null smoothed values never count as recovered.
+- **Impact.**
+  - `peakMoveAbs` is the maximum of `abs(mark(g) - m0)` over samples in `[T, T + 60]`.
+  - With a direction, `peakImpact` is the maximum of `direction * (mark(g) - m0)` over the same samples, `permanentImpact` is `direction * (mark(T + 60) - m0)`, and `permanentShare` is `permanentImpact / peakImpact`. Without a direction these are null, and so is `permanentShare` when `peakImpact <= 0`.
+- **Maker PnL in the window.** The phase 5 decomposition, restricted to maker fills with time in `[T, T + 60]`, with `mE = mark(T + 60)` in place of the final mark: spread capture and adverse selection are as in phase 5 (horizon `h = 5`), drift is `Σ s * q * (mE - mh)`, and window PnL is `Σ s * q * (mE - p)`. The identity window PnL = capture - adverse selection + drift is exact, and a test requires it. Separately, `carryRevaluation = inv(T-) * (mE - m0)` values the inventory the maker held going in.
+- **Event-study curves.** For every sample offset the collector also returns the spread, depth and move (`mark - m0`, multiplied by `direction` when there is one), so a script can average them across seeds.
+
+**Experiments**
+
+`npm run shocks` (`scripts/shocks.ts`) runs each arm over seeds 1, 2 and 3 with the shock at `T = 600` s, which is long after the seed ladder has decayed. Each run lasts 780 s, enough for the 120 s response window plus the 5 s adverse-selection horizon. All sweeps are sell sweeps. The script prints one row per experiment, arm and seed. It writes the scalar metrics to `out/shocks.csv` (one row per experiment, arm and seed) and the seed-averaged event-study curves to `out/shock_curves.csv` (one row per experiment, arm and offset).
+
+| Experiment | Base | Variant | Expected |
+| --- | --- | --- | --- |
+| Maker as shock absorber | Noise only, 100-lot sweep | Plus market maker, same sweep | Peak spread falls (acceptance) |
+| Drought vs sweep | Noise and maker, 100-lot sweep | Noise and maker, standard drought, no sweep | Spread excess rises, peak absolute move rises |
+| Sweep size | Noise and maker, sweep of 25, 50, 100, 200 lots | — | Reported. Peak impact per lot is expected to fall as size grows |
+
+- **Acceptance.** Phase 6a is done when `npm run shocks` runs all three experiments, prints the table, writes both CSVs, and the maker lowers the peak spread on seeds 1, 2 and 3. The script exits non-zero only if that check fails. The other expectations are printed with a count of seeds that moved as expected and, as in phase 5, an unexpected result is a finding.
+- **First look**, from throwaway scripts run while writing this spec. These are not acceptance results.
+  - **Maker as absorber** (seeds 1 to 8). With the maker on, the peak spread fell on every seed at 100 and 200 lots and on 7 of 8 at 50 lots. The depth and spread half-lives showed no consistent direction. The maker caps how far the spread blows out, but its 5-lot quotes do not refill the book faster, so "faster recovery" is not an expectation.
+  - **Drought vs sweep** (seeds 1 to 6, using maker `quoteSize` 1 in place of `active` 0). The drought gave about four times the spread excess of the sweep and a larger peak absolute move on every seed. A drought lets the mid wander through a thin book for 30 s, which moves it further than a single sweep does.
+
+**UI**
+
+- A Shock box sits next to the agent boxes, with a side selector, a quantity input (1 to 500) and a "Sweep now" button that calls `shockNow`. The sweep lands at the simulation's `now`, which can be slightly ahead of the display cursor. It appears when the cursor reaches it.
+- A withdrawal from the UI uses the existing sliders: maker `active` and noise `limitRate`. These are ordinary logged `param` changes.
+- The price chart draws a vertical marker at the time of each market order from the shock account.
+- As with sliders, shocks fired from the UI are in that run's log, and reset does not repeat them.
+
+**Phase 6b sketch: circuit breaker (settle before building)**
+
+The question for 6b: does a maker that steps back under stress make a shock deeper, and can momentum turn a recoverable sweep into a cascade? A starting design, to be confirmed here before any code:
+
+- Give the maker `breakerMove` (ticks, 0 means off), `breakerWindow` (s) and `breakerPause` (s). At each wake, if the reference price has moved by at least `breakerMove` within the last `breakerWindow`, the maker stops quoting (as with `active` 0) for `breakerPause` seconds. The maker never sets its own parameters, so this state is internal and is not logged.
+- The experiment would compare noise, maker and momentum with a 100-lot sweep, breaker off against breaker on. It would report peak impact, spread excess, one-sided time and momentum volume after the shock. The direction is an open question, and the result is the finding.
+
 ## Testing strategy
 
 The engine carries most of the testing weight, because every later phase trusts it.
@@ -367,7 +453,7 @@ Six phases, built in order. A phase is finished only when its acceptance criteri
 | 3. Live visualisation | Four panels, play, pause, step, speed, seed and reset | A market order can be single-stepped and seen walking the ladder level by level |
 | 4. Strategic agents | Market maker, then momentum, then informed, each with toggles and sliders | Each agent changes at least one metric in the expected direction when switched on (see the phase 4 acceptance check in Agents) |
 | 5. Metrics and experiments | Collectors, impact curve, maker PnL decomposition, multi-seed headless runs | The three starter experiments run from one command and print a comparison table |
-| 6. Stretch | Liquidity shocks, parameter sweeps, event-log replay | Optional. Pick by interest |
+| 6. Stretch | Liquidity shocks, parameter sweeps, event-log replay | Optional. Pick by interest. Liquidity shocks: see the phase 6a acceptance in Liquidity shocks |
 
 Phases 1 and 2 have no UI. Resist drawing anything until the phase 2 criteria pass.
 
@@ -406,3 +492,7 @@ Each question has a default, so development is not blocked. Change the default h
 | Are agent parameters editable mid-run? | Yes, via sliders. A change is logged as a `param` entry so replays stay exact. Agent toggles apply at reset | Phase 4 |
 | What horizon h for adverse selection? | 5 seconds of simulated time. Settled: see Metrics and experiments, phase 5 conventions | Phase 5 |
 | Where do headless results go? | CSV in `out/`, one row per seed and configuration. Settled: `out/experiments.csv`, see phase 5 conventions | Phase 5 |
+| How are shocks introduced? | Sweeps are market orders from a shock account (agent 5). Withdrawals are scheduled `param` changes. Runs without shocks keep their golden hashes. Settled: see Liquidity shocks | Phase 6 |
+| Can the UI trigger a shock? | Yes, through `shockNow`, which logs it like a scheduled shock. Stream 3 is reserved for random shock timing | Phase 6 |
+| What is the pre-shock baseline? | The 60 s before the shock, with the shock at 600 s | Phase 6 |
+| What is the phase 6a acceptance criterion? | The maker lowers the peak spread after a 100-lot sweep on seeds 1, 2 and 3. Recovery speed is reported, not required, because a first look showed no consistent effect | Phase 6 |
