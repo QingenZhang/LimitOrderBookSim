@@ -14,6 +14,7 @@ export { EffectiveSpread } from './effectiveSpread';
 export { Depth, DEPTH_TICKS, type DepthSnapshot } from './depth';
 export { PriceImpact, IMPACT_BUCKETS, IMPACT_HORIZON, type ImpactBucket } from './priceImpact';
 export { MakerPnl, ADVERSE_SELECTION_HORIZON, type MakerPnlSnapshot } from './makerPnl';
+export { ShockResponse, SHOCK_WINDOWS, type ShockResponseSnapshot, type CurvePoint } from './shockResponse';
 
 export interface MarketMetrics {
   quotedSpread: number | null;

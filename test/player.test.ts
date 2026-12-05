@@ -77,13 +77,13 @@ describe('Player', () => {
 
   it('lists agents with names and parameter specs, and resets with a new population', () => {
     const p = new Player(1);
-    expect(p.sim.agentList().map((a) => [a.id, a.name])).toEqual([[1, 'noise']]);
+    expect(p.sim.agentList().map((a) => [a.id, a.name])).toEqual([[1, 'noise'], [5, 'shock']]);
     expect(p.sim.agentList()[0]!.paramSpecs.map((s) => s.name)).toContain('limitRate');
     p.reset(1, { marketMaker: true, informed: true });
-    expect(p.sim.agentList().map((a) => a.name)).toEqual(['noise', 'market maker', 'informed']);
+    expect(p.sim.agentList().map((a) => a.name)).toEqual(['noise', 'market maker', 'informed', 'shock']);
     expect(p.config).toEqual({ marketMaker: true, informed: true });
     p.reset(2); // keeps the population
-    expect(p.sim.agentList()).toHaveLength(3);
+    expect(p.sim.agentList()).toHaveLength(4);
   });
 
   it('applies a parameter change through the simulation log, and a run with it replays exactly', () => {
@@ -106,5 +106,18 @@ describe('Player', () => {
     p.advance(3000);
     expect(p.series.at(-1)!.fundamental).toBe(p.view.fundamental);
     expect(p.view.fundamental).not.toBeNull();
+  });
+  it('records one sweep marker per shock-account market order, scheduled or from shockNow', () => {
+    const p = new Player(2, { marketMaker: true, shocks: [{ time: 20, kind: 'sweep', side: 'sell', qty: 30 }] });
+    while (p.view.now < 25) p.advance(100);
+    expect(p.sweeps).toEqual([20]);
+    p.shockNow({ kind: 'sweep', side: 'buy', qty: 15 });
+    const at = p.sim.now;
+    p.advance(p.view.pending + 1);
+    expect(p.sweeps).toEqual([20, at]);
+    const log = p.sim.log.filter((e) => e.event.kind === 'trade' && e.event.takerAgent === AGENT_IDS.shock);
+    expect(new Set(log.map((e) => e.time))).toEqual(new Set([20, at]));
+    p.reset(2);
+    expect(p.sweeps).toEqual([]);
   });
 });

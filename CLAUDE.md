@@ -9,6 +9,7 @@ Limit order book simulation. The spec is docs/DESIGN.md. Read it before changing
 - npm run sim        headless run (scripts/run.ts)
 - npm run agents     phase 4 agent-effect check (scripts/agents.ts)
 - npm run experiments  phase 5 starter experiments (scripts/experiments.ts)
+- npm run shocks     phase 6a liquidity-shock experiments (scripts/shocks.ts)
 
 ## Rules
 - Work on one milestone phase at a time. Do not start the next phase until the current one's acceptance criteria pass.

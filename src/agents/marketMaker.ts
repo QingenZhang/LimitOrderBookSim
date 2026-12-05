@@ -13,6 +13,8 @@ export type MarketMakerParams = {
   inventoryLimit: number;
   /** Seconds between requotes. */
   requoteInterval: number;
+  /** 1 to quote, 0 to withdraw: it still wakes and cancels its quotes but sends none. */
+  active: number;
 };
 
 export const MARKET_MAKER_DEFAULTS: Readonly<MarketMakerParams> = {
@@ -21,6 +23,7 @@ export const MARKET_MAKER_DEFAULTS: Readonly<MarketMakerParams> = {
   skew: 0.05,
   inventoryLimit: 50,
   requoteInterval: 0.5,
+  active: 1,
 };
 
 export const MARKET_MAKER_PARAM_SPECS: readonly ParamSpec[] = [
@@ -29,6 +32,7 @@ export const MARKET_MAKER_PARAM_SPECS: readonly ParamSpec[] = [
   { name: 'skew', label: 'skew (ticks / lot)', min: 0, max: 0.5, step: 0.01 },
   { name: 'inventoryLimit', label: 'inventory limit', min: 1, max: 500, step: 1, integer: true },
   { name: 'requoteInterval', label: 'requote interval (s)', min: 0.1, max: 5, step: 0.1 },
+  { name: 'active', label: 'active (0 withdraws)', min: 0, max: 1, step: 1, integer: true },
 ];
 
 /** Absorbs float noise such as 0.05 * 20 = 1.0000000000000002 before rounding to a tick. */
@@ -57,6 +61,7 @@ export class MarketMaker implements Agent {
     const p = this.params;
     const nextWake = ctx.now + p.requoteInterval;
     const messages: Message[] = ctx.openOrders.map((o) => ({ kind: 'cancel', agent: this.id, orderId: o.id }));
+    if (p.active === 0) return { messages, nextWake };
 
     const bid = bestExcluding(ctx.book, 'buy', ctx.openOrders);
     const ask = bestExcluding(ctx.book, 'sell', ctx.openOrders);

@@ -35,6 +35,17 @@
       #params .param { display: grid; grid-template-columns: 150px 110px 44px; align-items: center; gap: 6px; color: #7d8590; }
       #params output { color: #c9d1d9; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; text-align: right; }
       #params summary { cursor: pointer; color: #7d8590; }
+      #params fieldset.shocks .row { display: flex; align-items: center; gap: 6px; margin: 2px 0; color: #7d8590; }
+      #params fieldset.shocks .hint { color: #7d8590; margin-top: 4px; }
+      #params fieldset.shocks input, #params fieldset.shocks select, #params fieldset.shocks button { background: #1c2128; color: #c9d1d9; border: 1px solid #30363d; border-radius: 4px; padding: 1px 6px; font: inherit; }
+      #params fieldset.shocks button:hover { background: #262c36; }
+      #params .shock-list td { text-align: left; padding: 1px 4px 1px 0; color: #7d8590; }
+      #params .shock-list td.empty { font-style: italic; }
+      #params .shock-list .status { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+      #params .shock-list .status.fired { color: #d2a8ff; }
+      #params .shock-list .status.pending { color: #c9d1d9; }
+      #params .shock-list .status.next-reset { color: #d29922; }
+      #params fieldset.shocks .message.error { color: #e5534b; max-width: 520px; white-space: normal; }
       #bottom { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; min-height: 0; }
     </style>
   </head>
@@ -50,13 +61,13 @@
       <span class="hint">Space play/pause · → step one event · M run to next market order · R reset</span>
     </div>
     <details id="params-box" open>
-      <summary style="padding: 4px 12px; cursor: pointer; color: #7d8590; font-size: 12px">Agents and parameters: toggles apply at reset, sliders on a running agent apply now and are logged</summary>
+      <summary style="padding: 4px 12px; cursor: pointer; color: #7d8590; font-size: 12px">Agents, parameters and shocks: toggles and scheduled shocks apply at reset; sliders and Sweep now apply now and are logged</summary>
       <div id="params"></div>
     </details>
     <div id="status"></div>
     <main>
       <section id="ladder-panel"><h2>Depth ladder</h2><canvas id="ladder"></canvas></section>
-      <section><h2>Price: mid, spread and fundamental (dashed, last 60 s)</h2><canvas id="chart"></canvas></section>
+      <section><h2>Price: mid, spread and fundamental (dashed, last 60 s); shock markers in violet</h2><canvas id="chart"></canvas></section>
       <div id="bottom">
         <section><h2>Trade tape</h2><div class="scroll"><table id="tape"></table></div></section>
         <section><h2>Agents</h2><div class="scroll"><table id="agents"></table></div></section>

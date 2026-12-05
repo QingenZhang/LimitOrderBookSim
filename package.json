@@ -11,7 +11,8 @@
     "typecheck": "tsc --noEmit",
     "sim": "tsx scripts/run.ts",
     "agents": "tsx scripts/agents.ts",
-    "experiments": "tsx scripts/experiments.ts"
+    "experiments": "tsx scripts/experiments.ts",
+    "shocks": "tsx scripts/shocks.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",

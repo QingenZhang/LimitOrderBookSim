@@ -1,7 +1,8 @@
 // The discrete-event run loop. See docs/DESIGN.md, "Architecture" (tick order) and "Simulation loop".
 import { checkParam, type Agent, type AgentContext, type ParamSpec } from '../agents/agent';
+import { SHOCK_AGENT_ID } from '../agents/shock';
 import { Engine } from '../engine/engine';
-import type { AgentId, BookView, EngineEvent, Message, OrderId, RestingOrder } from '../engine/types';
+import type { AgentId, BookView, EngineEvent, Message, OrderId, RestingOrder, Side } from '../engine/types';
 import { Ledger, type Account } from './ledger';
 import { createRng, deriveSeed, type Rng } from './rng';
 import { Scheduler } from './scheduler';
@@ -35,6 +36,17 @@ export interface AgentInfo {
 
 export type { Account } from './ledger';
 
+/**
+ * A liquidity shock. See docs/DESIGN.md, "Liquidity shocks (phase 6)". A sweep is one market order
+ * sent by the shock account; a param shock is a parameter change made as `setParam` makes it.
+ */
+export type Shock =
+  | { time: number; kind: 'sweep'; side: Side; qty: number }
+  | { time: number; kind: 'param'; agent: AgentId; name: string; value: number };
+
+/** A shock to apply now, through `Simulation.shockNow`. */
+export type ShockNow = Shock extends infer S ? (S extends Shock ? Omit<S, 'time'> : never) : never;
+
 export interface SimulationOptions {
   seed: number;
   agents: Agent[];
@@ -44,6 +56,8 @@ export interface SimulationOptions {
   recentTradeLimit?: number;
   /** Run a hidden fundamental value (a Gaussian random walk, one step per whole second). */
   fundamental?: FundamentalOptions;
+  /** Shocks to apply at their times. Sweeps need the shock account among the agents. */
+  shocks?: readonly Shock[];
 }
 
 /** Stream key for agent rngs, so other derived streams cannot collide with agent ids. */
@@ -71,6 +85,9 @@ export class Simulation {
   private fundamentalValue: number | undefined;
   /** The next whole second at which the fundamental steps. */
   private nextFundamentalStep = 1;
+  /** Scheduled shocks in time order (list order breaking ties), and the next one to apply. */
+  private readonly shocks: Shock[];
+  private nextShock = 0;
 
   constructor(options: SimulationOptions) {
     this.seed = options.seed;
@@ -87,6 +104,9 @@ export class Simulation {
       this.fundamentalValue = options.fundamental.initial;
       this.entries.push({ time: 0, event: { kind: 'fundamental', value: this.fundamentalValue } });
     }
+    // Stable sort: shocks that share a time keep their list order.
+    this.shocks = (options.shocks ?? []).map((sh, i) => ({ sh, i })).sort((a, b) => a.sh.time - b.sh.time || a.i - b.i).map((x) => x.sh);
+    for (const sh of this.shocks) this.checkShock(sh);
     for (const m of options.initialMessages ?? []) this.submit(m);
     for (const agent of options.agents) this.scheduler.push(0, agent.id);
   }
@@ -119,13 +139,21 @@ export class Simulation {
    * satisfy the agent's spec for it. It takes effect from the agent's next wake.
    */
   setParam(agentId: AgentId, name: string, value: number): void {
-    const agent = this.agents.get(agentId);
-    const spec = agent?.paramSpecs?.find((s) => s.name === name);
-    if (!agent?.params || !spec) throw new Error(`agent ${agentId} has no parameter ${name}`);
-    const problem = checkParam(spec, value);
-    if (problem) throw new Error(`parameter ${name} = ${value}: ${problem}`);
-    agent.params[name] = value;
+    this.checkParamChange(agentId, name, value);
+    this.agents.get(agentId)!.params![name] = value;
     this.entries.push({ time: this.time, event: { kind: 'param', agent: agentId, name, value } });
+  }
+
+  /** Apply a shock now, at the current time, through the same code as a scheduled shock. */
+  shockNow(shock: ShockNow): void {
+    const sh = { ...shock, time: this.time } as Shock;
+    this.checkShock(sh);
+    this.applyShock(sh);
+  }
+
+  /** Scheduled shocks not yet applied, in the order they will be. */
+  pendingShocks(): readonly Shock[] {
+    return this.shocks.slice(this.nextShock);
   }
 
   /** Agents in the order they were given: name, whether informed, and the parameters that can be changed. */
@@ -162,7 +190,7 @@ export class Simulation {
     const wake = this.scheduler.pop();
     if (!wake) return false;
     const agent = this.agents.get(wake.agentId)!;
-    this.advanceFundamental(wake.time);
+    this.advanceTo(wake.time);
     this.time = wake.time;
 
     const ctx: AgentContext = {
@@ -196,15 +224,51 @@ export class Simulation {
     while (this.entries.length < target && this.step());
   }
 
-  /** Take every fundamental step at a whole second up to `time`, each logged at its second. */
-  private advanceFundamental(time: number): void {
-    const opts = this.fundamentalOptions;
-    if (!opts || this.fundamentalValue === undefined) return;
-    while (this.nextFundamentalStep <= time) {
-      this.fundamentalValue += opts.sigma * this.fundamentalRng!.normal();
-      this.entries.push({ time: this.nextFundamentalStep, event: { kind: 'fundamental', value: this.fundamentalValue } });
-      this.nextFundamentalStep++;
+  /**
+   * Take every fundamental step and apply every scheduled shock with time up to `time`, in time
+   * order, a fundamental step first when the two share a time. Each is logged at its own time.
+   */
+  private advanceTo(time: number): void {
+    const hasFundamental = this.fundamentalOptions !== undefined && this.fundamentalValue !== undefined;
+    for (;;) {
+      const step = hasFundamental && this.nextFundamentalStep <= time ? this.nextFundamentalStep : Infinity;
+      const shock = this.shocks[this.nextShock];
+      const shockTime = shock && shock.time <= time ? shock.time : Infinity;
+      if (step === Infinity && shockTime === Infinity) return;
+      if (step <= shockTime) {
+        this.fundamentalValue! += this.fundamentalOptions!.sigma * this.fundamentalRng!.normal();
+        this.entries.push({ time: step, event: { kind: 'fundamental', value: this.fundamentalValue! } });
+        this.nextFundamentalStep++;
+      } else {
+        this.nextShock++;
+        this.time = shockTime;
+        this.applyShock(shock!);
+      }
     }
+  }
+
+  private applyShock(sh: Shock): void {
+    if (sh.kind === 'sweep') this.submit({ kind: 'market', agent: SHOCK_AGENT_ID, side: sh.side, qty: sh.qty });
+    else this.setParam(sh.agent, sh.name, sh.value);
+  }
+
+  private checkShock(sh: Shock): void {
+    if (!Number.isFinite(sh.time) || sh.time < 0) throw new Error(`shock time ${sh.time}: must be finite and >= 0`);
+    if (sh.kind === 'sweep') {
+      if (!Number.isInteger(sh.qty) || sh.qty <= 0) throw new Error(`sweep qty ${sh.qty}: must be a positive integer`);
+      if (sh.side !== 'buy' && sh.side !== 'sell') throw new Error(`sweep side ${String(sh.side)}: must be buy or sell`);
+      if (!this.agents.has(SHOCK_AGENT_ID)) throw new Error(`a sweep needs the shock account (agent ${SHOCK_AGENT_ID})`);
+    } else {
+      this.checkParamChange(sh.agent, sh.name, sh.value);
+    }
+  }
+
+  private checkParamChange(agentId: AgentId, name: string, value: number): void {
+    const agent = this.agents.get(agentId);
+    const spec = agent?.paramSpecs?.find((s) => s.name === name);
+    if (!agent?.params || !spec) throw new Error(`agent ${agentId} has no parameter ${name}`);
+    const problem = checkParam(spec, value);
+    if (problem) throw new Error(`parameter ${name} = ${value}: ${problem}`);
   }
 
   private submit(message: Message): void {

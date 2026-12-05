@@ -8,7 +8,7 @@ import { MOMENTUM_DEFAULTS, MOMENTUM_PARAM_SPECS } from '../agents/momentum';
 import { NOISE_DEFAULTS, NOISE_PARAM_SPECS } from '../agents/noise';
 import { AGENT_IDS, type AgentKind, type MarketConfig } from '../sim/presets';
 
-interface KindInfo {
+export interface KindInfo {
   kind: 'noise' | AgentKind;
   label: string;
   id: number;
@@ -17,7 +17,7 @@ interface KindInfo {
   paramsKey: 'noiseParams' | 'marketMakerParams' | 'momentumParams' | 'informedParams';
 }
 
-const KINDS: readonly KindInfo[] = [
+export const KINDS: readonly KindInfo[] = [
   { kind: 'noise', label: 'Noise', id: AGENT_IDS.noise, specs: NOISE_PARAM_SPECS, defaults: NOISE_DEFAULTS, paramsKey: 'noiseParams' },
   {
     kind: 'marketMaker',

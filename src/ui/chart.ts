@@ -2,13 +2,19 @@
 import { COLORS, fitCanvas } from './canvas';
 import type { SeriesPoint } from './player';
 
+/** A vertical marker: solid for a sweep, dashed for a scheduled param shock. */
+export interface ChartMarker {
+  time: number;
+  kind: 'sweep' | 'param';
+}
+
 export class ChartPanel {
   constructor(
     private readonly canvas: HTMLCanvasElement,
     public windowSeconds = 60,
   ) {}
 
-  render(series: readonly SeriesPoint[], now: number): void {
+  render(series: readonly SeriesPoint[], now: number, markers: readonly ChartMarker[] = []): void {
     const { ctx, w, h } = fitCanvas(this.canvas);
     ctx.fillStyle = COLORS.bg;
     ctx.fillRect(0, 0, w, h);
@@ -71,6 +77,20 @@ export class ChartPanel {
     for (let t = Math.ceil(t0 / tStep) * tStep; t <= t1; t += tStep) {
       ctx.fillText(`${+t.toFixed(3)}s`, x(t), h - bottom + 6);
     }
+
+    // Shock markers, behind the price lines. Scheduled param shocks still ahead are off the right edge.
+    ctx.strokeStyle = COLORS.shock;
+    ctx.lineWidth = 1;
+    for (const m of markers) {
+      if (m.time < t0 || m.time > t1) continue;
+      ctx.setLineDash(m.kind === 'sweep' ? [] : [3, 3]);
+      const xm = Math.round(x(m.time)) + 0.5;
+      ctx.beginPath();
+      ctx.moveTo(xm, top);
+      ctx.lineTo(xm, h - bottom);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
 
     // Spread band as steps: each point holds until the next one (or now). One path per run of
     // two-sided points: along the ask edge, then back along the bid edge.
